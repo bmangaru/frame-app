@@ -25,15 +25,22 @@
           }
         },
         "BGTaskSchedulerPermittedIdentifiers": [
+          "com.brianmangaru.frame.prep",
           "com.brianmangaru.frame.prep"
         ],
         "UIBackgroundModes": [
+          "processing",
           "processing"
         ],
         "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait",
           "UIInterfaceOrientationPortrait"
         ],
         "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight",
           "UIInterfaceOrientationPortrait",
           "UIInterfaceOrientationPortraitUpsideDown",
           "UIInterfaceOrientationLandscapeLeft",
@@ -42,15 +49,19 @@
       },
       "entitlements": {
         "com.apple.security.application-groups": [
+          "group.com.brianmangaru.frame",
           "group.com.brianmangaru.frame"
         ],
         "com.apple.developer.icloud-container-identifiers": [
+          "iCloud.com.brianmangaru.frame",
           "iCloud.com.brianmangaru.frame"
         ],
         "com.apple.developer.ubiquity-container-identifiers": [
+          "iCloud.com.brianmangaru.frame",
           "iCloud.com.brianmangaru.frame"
         ],
         "com.apple.developer.icloud-services": [
+          "CloudDocuments",
           "CloudDocuments"
         ]
       },
@@ -67,6 +78,31 @@
       "policy": "appVersion"
     },
     "owner": "bsmangaru",
-    "android": {}
+    "android": {},
+    "extra": {
+      "eas": {
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "bundleIdentifier": "com.brianmangaru.frame.share",
+                  "targetName": "FrameShare",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.com.brianmangaru.frame"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "projectId": "00b21d13-8d6f-433a-8f18-7e27a4cbbf71"
+      }
+    },
+    "updates": {
+      "url": "https://u.expo.dev/00b21d13-8d6f-433a-8f18-7e27a4cbbf71"
+    }
   }
 }
