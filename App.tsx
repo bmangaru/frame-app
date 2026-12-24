@@ -1,0 +1,216 @@
+import { StatusBar } from 'expo-status-bar';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated from 'react-native-reanimated';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import OverlayFrame from './src/components/Overlay';
+import Sheet from './src/components/Sheet';
+import { FrameProvider, useFrame } from './src/frame';
+import { listEnter, listExit, MOTION } from './src/motion';
+import CropScreen from './src/screens/CropScreen';
+import FindPanel from './src/screens/FindPanel';
+import LookScreen from './src/screens/LookScreen';
+import RejectScreen from './src/screens/RejectScreen';
+import ReviewScreen from './src/screens/ReviewScreen';
+import SessionScreen from './src/screens/SessionScreen';
+import SessionsPanel from './src/screens/SessionsPanel';
+import SetupScreen from './src/screens/SetupScreen';
+import SizeEditor from './src/screens/SizeEditor';
+import StampScreen from './src/screens/StampScreen';
+import { ACCENT, C } from './src/theme';
+import UpdateGate from './src/UpdateGate';
+
+/** Full pages that slide in from the right. Add new ones here and in renderPage. */
+export type PageName =
+  | { name: 'crop'; key: string; size?: string }
+  | { name: 'reject'; key: string }
+  | { name: 'session'; id: string }
+  | { name: 'setup' }
+  | { name: 'size'; id: string | null }
+  | { name: 'stamp' }
+  | { name: 'look'; key: string | null };
+/** Sheets that rise from the bottom. */
+export type SheetName = { name: 'sessions' } | { name: 'find' };
+
+export type Go = {
+  page: (p: PageName) => void;
+  sheet: (s: SheetName) => void;
+  back: () => void;
+  /** Jump the review screen to a photo (and its shoot). */
+  show: (key: string) => void;
+};
+
+type Entry = { key: number; page: PageName };
+
+function Router() {
+  const frame = useFrame();
+  const [pages, setPages] = useState<Entry[]>([]);
+  const [closing, setClosing] = useState<number | null>(null);
+  const [sheet, setSheet] = useState<SheetName | null>(null);
+  const [shown, setShown] = useState<SheetName | null>(null);
+  const [focus, setFocus] = useState<{ key: string; n: number } | null>(null);
+  const nextKey = useRef(1);
+  const pagesRef = useRef(pages);
+  pagesRef.current = pages;
+  const sheetRef = useRef(sheet);
+  sheetRef.current = sheet;
+  const later = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(later.current), []);
+
+  /** iOS can't open a sheet while another is closing, so wait for it. */
+  const afterSheet = useCallback((fn: () => void) => {
+    clearTimeout(later.current);
+    if (!sheetRef.current) return fn();
+    setSheet(null);
+    later.current = setTimeout(fn, MOTION.base + 150);
+  }, []);
+
+  const go: Go = useMemo(
+    () => ({
+      page: (page) => afterSheet(() => setPages((s) => [...s, { key: nextKey.current++, page }])),
+      sheet: (next) =>
+        afterSheet(() => {
+          setShown(next);
+          setSheet(next);
+        }),
+      back: () => {
+        const top = pagesRef.current[pagesRef.current.length - 1];
+        if (top) setClosing((c) => c ?? top.key);
+      },
+      show: (key) =>
+        afterSheet(() => {
+          setPages([]);
+          setFocus({ key, n: Date.now() });
+        }),
+    }),
+    [afterSheet],
+  );
+
+  // A photo sent with the share button opens straight in Review.
+  useEffect(() => {
+    if (!frame.opened) return;
+    go.show(frame.opened.key);
+    frame.clearOpened();
+  }, [frame.opened, frame, go]);
+
+  if (!frame.ready) return <View style={{ flex: 1, backgroundColor: C.bg }} />;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: C.bg }}>
+      <ReviewScreen go={go} focus={focus} />
+      {pages.map((e) => (
+        <OverlayFrame
+          key={e.key}
+          kind="push"
+          closing={closing === e.key}
+          onClosed={() => {
+            setPages((s) => s.filter((x) => x.key !== e.key));
+            setClosing(null);
+          }}
+          onDismiss={() => setPages((s) => s.filter((x) => x.key !== e.key))}
+        >
+          {renderPage(e.page, go)}
+        </OverlayFrame>
+      ))}
+      <Sheet visible={!!sheet} onClose={() => setSheet(null)}>
+        <SheetBody>
+          {shown?.name === 'sessions' ? <SessionsPanel go={go} /> : null}
+          {shown?.name === 'find' ? <FindPanel go={go} /> : null}
+        </SheetBody>
+      </Sheet>
+      <NoticeBar />
+      <BusyBar />
+    </View>
+  );
+}
+
+function SheetBody({ children }: { children: React.ReactNode }) {
+  const insets = useSafeAreaInsets();
+  return (
+    <ScrollView bounces={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: Math.max(20, insets.bottom) + 8 }}>
+      {children}
+    </ScrollView>
+  );
+}
+
+/** A short line at the bottom ("Added to Memories"), sometimes with Undo. Tap to close it. */
+function NoticeBar() {
+  const { notice, clearNotice, busy } = useFrame();
+  const insets = useSafeAreaInsets();
+  if (!notice || busy) return null;
+  return (
+    <Animated.View key={notice.id} entering={listEnter} exiting={listExit} style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 16, alignItems: 'center' }}>
+      {notice.undo ? (
+        <View style={{ width: '100%', maxWidth: 520, minHeight: 56, backgroundColor: '#2A313B', borderRadius: 16, paddingLeft: 18, paddingRight: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <Text accessibilityRole="alert" style={{ color: C.text, fontSize: 15, flexShrink: 1 }}>
+            {notice.text}
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              notice.undo?.();
+              clearNotice();
+            }}
+            style={{ height: 44, paddingHorizontal: 14, justifyContent: 'center' }}
+          >
+            <Text style={{ color: ACCENT, fontSize: 15, fontWeight: '700' }}>Undo</Text>
+          </Pressable>
+        </View>
+      ) : (
+        <Pressable accessibilityRole="alert" onPress={clearNotice} style={{ maxWidth: 520, backgroundColor: '#2A313B', borderRadius: 16, paddingHorizontal: 18, paddingVertical: 14 }}>
+          <Text style={{ color: C.text, fontSize: 15, lineHeight: 20, textAlign: 'center' }}>{notice.text}</Text>
+        </Pressable>
+      )}
+    </Animated.View>
+  );
+}
+
+/** "Saving Vertical…" while a crop or proof is being made. */
+function BusyBar() {
+  const { busy } = useFrame();
+  const insets = useSafeAreaInsets();
+  if (!busy) return null;
+  return (
+    <Animated.View entering={listEnter} exiting={listExit} style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 16, alignItems: 'center' }}>
+      <View accessibilityRole="progressbar" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#2A313B', borderRadius: 16, paddingHorizontal: 18, height: 56 }}>
+        <ActivityIndicator color={ACCENT} />
+        <Text style={{ color: C.text, fontSize: 15 }}>{busy}</Text>
+      </View>
+    </Animated.View>
+  );
+}
+
+function renderPage(page: PageName, go: Go) {
+  switch (page.name) {
+    case 'crop':
+      return <CropScreen photoKey={page.key} sizeId={page.size} go={go} />;
+    case 'reject':
+      return <RejectScreen photoKey={page.key} go={go} />;
+    case 'session':
+      return <SessionScreen id={page.id} go={go} />;
+    case 'setup':
+      return <SetupScreen go={go} />;
+    case 'size':
+      return <SizeEditor id={page.id} go={go} />;
+    case 'stamp':
+      return <StampScreen go={go} />;
+    case 'look':
+      return <LookScreen photoKey={page.key} go={go} />;
+  }
+}
+
+export default function App() {
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: C.bg }}>
+      <SafeAreaProvider>
+        <UpdateGate>
+          <FrameProvider>
+            <Router />
+          </FrameProvider>
+        </UpdateGate>
+        <StatusBar style="light" />
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
+  );
+}

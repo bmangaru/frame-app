@@ -1,0 +1,542 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import Native, { type Access } from '../modules/frame-photos';
+import { rejectReason } from './checks';
+import * as haptic from './haptics';
+import { cropCaption, cropKeywords, fileSuffix, proofCaption, proofKeywords, proofSuffix } from './meta';
+import { proofShapes } from './proof';
+import { groupSessions } from './sessions';
+import { derivedRect, madeFrom, outputSize } from './sizes';
+import { draggedSpot, spotOf, stampPx, stampText } from './stamp';
+import { addMade, addTidy, cleanupList, emptyRec, emptyState, markGone, mergeStates, parse, patchPhoto, patchSettings, readState } from './state';
+import { applyTrack, trackJobs, type TrackResult } from './tracking';
+import type { CropRec, Look, Marks, PhotoInfo, PhotoRec, Place, Profile, Pt, Rect, Session, Settings, Size, State } from './types';
+
+const STATE_KEY = 'frame.state';
+const PHOTOS_KEY = 'frame.photos';
+const LOCAL_KEY = 'frame.local';
+/** Old crops and proofs you took back wait here (inside the Frame folder) until Clean up. */
+export const OLD_ALBUM = 'Old crops';
+
+export type Notice = { id: number; text: string; undo?: () => void };
+type Local = { session: string | null; looks: Record<string, Profile> };
+
+type Ctx = {
+  ready: boolean;
+  access: Access;
+  state: State;
+  settings: Settings;
+  photos: PhotoInfo[];
+  sessions: Session[];
+  byKey: Map<string, PhotoInfo>;
+  rec: (key: string) => PhotoRec;
+  /** The shoot you're looking at (the newest one until you pick another). */
+  session: Session | null;
+  pickSession: (id: string) => void;
+  /** Photos being tracked right now, by session id. */
+  tracking: Record<string, boolean>;
+  busy: string | null;
+  notice: Notice | null;
+  say: (text: string, undo?: () => void) => void;
+  clearNotice: () => void;
+  askAccess: () => Promise<void>;
+  refresh: () => Promise<void>;
+  mark: (p: PhotoInfo, marks: Marks | null) => void;
+  /** Where the car goes in crops of this photo (low center or a corner). Doesn't change the marks. */
+  setPlace: (p: PhotoInfo, place: Place) => void;
+  keep: (p: PhotoInfo) => Promise<void>;
+  memory: (p: PhotoInfo) => Promise<void>;
+  reject: (p: PhotoInfo) => Promise<void>;
+  saveCrop: (p: PhotoInfo, size: Size, rect: Rect, o: { stampAt: Pt | null; look: boolean }) => Promise<void>;
+  removeCrop: (p: PhotoInfo, size: Size) => Promise<void>;
+  skipSize: (p: PhotoInfo, size: Size, skip: boolean) => void;
+  cleanup: (session: Session) => Promise<number>;
+  cleanupCount: (session: Session) => number;
+  setSettings: (patch: Partial<Settings>) => void;
+  renameSize: (size: Size, name: string) => void;
+  lookFor: (p: PhotoInfo) => Promise<Look | null>;
+  /** A photo sent from the share button, to open. */
+  opened: PhotoInfo | null;
+  clearOpened: () => void;
+  cloud: 'off' | 'on' | 'waiting';
+};
+
+const FrameContext = createContext<Ctx | null>(null);
+export const useFrame = () => {
+  const c = useContext(FrameContext);
+  if (!c) throw new Error('useFrame outside FrameProvider');
+  return c;
+};
+
+export function FrameProvider({ children }: { children: React.ReactNode }) {
+  const [ready, setReady] = useState(false);
+  const [access, setAccess] = useState<Access>(() => Native?.access() ?? 'denied');
+  const [state, setStateRaw] = useState<State>(emptyState);
+  const [photos, setPhotos] = useState<PhotoInfo[]>([]);
+  const [local, setLocalRaw] = useState<Local>({ session: null, looks: {} });
+  const [tracking, setTracking] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [opened, setOpened] = useState<PhotoInfo | null>(null);
+  const [cloud, setCloud] = useState<Ctx['cloud']>('off');
+
+  const stateRef = useRef(state);
+  const photosRef = useRef(photos);
+  photosRef.current = photos;
+  const localRef = useRef(local);
+  const saveLater = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const trackLater = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  // ---------------- Saving: on this device right away, to iCloud a moment later ----------------
+
+  const pushCloud = useCallback(async () => {
+    if (!Native?.cloudOn()) return setCloud('off');
+    try {
+      // Take in the other device's changes first, so neither side loses anything.
+      const theirs = readState(parse(await Native.readState()));
+      const merged = theirs ? mergeStates(stateRef.current, theirs) : stateRef.current;
+      if (merged !== stateRef.current) {
+        stateRef.current = merged;
+        setStateRaw(merged);
+        AsyncStorage.setItem(STATE_KEY, JSON.stringify(merged)).catch(() => {});
+      }
+      await Native.writeState(JSON.stringify(merged));
+      setCloud('on');
+    } catch {
+      setCloud('waiting');
+    }
+  }, []);
+
+  const setState = useCallback(
+    (fn: (s: State) => State) => {
+      const next = fn(stateRef.current);
+      if (next === stateRef.current) return;
+      stateRef.current = next;
+      setStateRaw(next);
+      AsyncStorage.setItem(STATE_KEY, JSON.stringify(next)).catch(() => {});
+      clearTimeout(saveLater.current);
+      saveLater.current = setTimeout(pushCloud, 1500);
+    },
+    [pushCloud],
+  );
+
+  const setLocal = useCallback((fn: (l: Local) => Local) => {
+    localRef.current = fn(localRef.current);
+    setLocalRaw(localRef.current);
+    AsyncStorage.setItem(LOCAL_KEY, JSON.stringify(localRef.current)).catch(() => {});
+  }, []);
+
+  const say = useCallback((text: string, undo?: () => void) => setNotice({ id: Date.now(), text, undo }), []);
+  const clearNotice = useCallback(() => setNotice(null), []);
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), notice.undo ? 7000 : 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  // ---------------- Your photos ----------------
+
+  const made = useMemo(() => new Set([...state.made, ...state.gone]), [state.made, state.gone]);
+  const visible = useMemo(() => photos.filter((p) => !made.has(p.key)), [photos, made]);
+  const sessions = useMemo(() => groupSessions(visible), [visible]);
+  const byKey = useMemo(() => new Map(photos.map((p) => [p.key, p])), [photos]);
+  const session = useMemo(() => sessions.find((s) => s.id === local.session) ?? sessions[0] ?? null, [sessions, local.session]);
+
+  const refresh = useCallback(async () => {
+    if (!Native) return;
+    const a = Native.access();
+    setAccess(a);
+    if (a !== 'full' && a !== 'limited') return;
+    try {
+      const raw = await Native.photos(0);
+      const list: PhotoInfo[] = raw.map((p) => ({ ...p, lat: p.lat ?? null, lon: p.lon ?? null }));
+      photosRef.current = list;
+      setPhotos(list);
+      AsyncStorage.setItem(PHOTOS_KEY, JSON.stringify(list)).catch(() => {});
+    } catch {}
+  }, []);
+
+  const askAccess = useCallback(async () => {
+    if (!Native) return;
+    const a = await Native.askAccess();
+    setAccess(a);
+    if (a === 'full' || a === 'limited') await refresh();
+  }, [refresh]);
+
+  // ---------------- Starting up, and coming back ----------------
+
+  const takeInbox = useCallback(() => {
+    let items: { t: number; w: number; h: number }[] = [];
+    try {
+      items = JSON.parse(Native?.takeInbox() || '[]');
+    } catch {}
+    const last = items[items.length - 1];
+    if (!last) return;
+    const found = photosRef.current.filter((p) => Math.abs(p.t - last.t) < 1500).sort((a, b) => Math.abs(a.t - last.t) - Math.abs(b.t - last.t));
+    const match = found.find((p) => (p.w === last.w && p.h === last.h) || (p.w === last.h && p.h === last.w)) ?? found[0];
+    if (match) setOpened(match);
+    else say("Couldn't find that photo in your library. If it's new, give iCloud a moment and try again.");
+  }, [say]);
+
+  useEffect(() => {
+    let gone = false;
+    (async () => {
+      const [rawState, rawPhotos, rawLocal] = await Promise.all([AsyncStorage.getItem(STATE_KEY), AsyncStorage.getItem(PHOTOS_KEY), AsyncStorage.getItem(LOCAL_KEY)]).catch(() => [null, null, null]);
+      if (gone) return;
+      const saved = readState(parse(rawState));
+      if (saved) {
+        stateRef.current = saved;
+        setStateRaw(saved);
+      }
+      const cached = parse(rawPhotos);
+      if (Array.isArray(cached)) {
+        photosRef.current = cached as PhotoInfo[];
+        setPhotos(cached as PhotoInfo[]);
+      }
+      const l = parse(rawLocal);
+      if (l && typeof l === 'object') {
+        localRef.current = { ...localRef.current, ...(l as Local) };
+        setLocalRaw(localRef.current);
+      }
+      setReady(true);
+      await pushCloud();
+      await refresh();
+      takeInbox();
+    })();
+    const lib = Native?.addListener('onLibrary', () => refresh());
+    const app = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') return;
+      pushCloud();
+      refresh().then(takeInbox);
+    });
+    return () => {
+      gone = true;
+      lib?.remove();
+      app.remove();
+    };
+  }, [pushCloud, refresh, takeInbox]);
+
+  // ---------------- Marks and tracking ----------------
+
+  const rec = useCallback((key: string) => state.photos[key] ?? emptyRec(), [state.photos]);
+
+  const sessionOf = useCallback((key: string) => sessions.find((s) => s.photos.some((p) => p.key === key)) ?? null, [sessions]);
+
+  const retrack = useCallback(
+    async (s: Session) => {
+      if (!Native) return;
+      const jobs = trackJobs(s.photos, stateRef.current.photos);
+      if (!jobs.length) return;
+      setTracking((t) => ({ ...t, [s.id]: true }));
+      try {
+        for (const job of jobs) {
+          const raw = await Native.track(JSON.stringify({ ids: job.ids, car: job.car, boat: job.boat }));
+          const results: (TrackResult | null)[] = raw.map((r) =>
+            r && (r.car || r.boat) ? { car: (r.car as Rect) ?? null, boat: (r.boat as Rect) ?? null, carSure: r.carSure ?? 0, boatSure: r.boatSure ?? 0 } : null,
+          );
+          const found = applyTrack(job, results, stateRef.current.photos);
+          const now = Date.now();
+          setState((st) => Object.entries(found).reduce((acc, [k, m]) => (acc.photos[k]?.marks?.by === 'hand' ? acc : patchPhoto(acc, k, { marks: m }, now)), st));
+        }
+      } catch {
+        say("Couldn't follow the car and boat through this shoot. You can still mark each photo yourself.");
+      } finally {
+        setTracking((t) => ({ ...t, [s.id]: false }));
+      }
+    },
+    [setState, say],
+  );
+
+  const mark = useCallback(
+    (p: PhotoInfo, marks: Marks | null) => {
+      setState((s) => patchPhoto(s, p.key, { marks: marks ? { ...marks, by: 'hand', lost: false } : null }, Date.now()));
+      const s = sessionOf(p.key);
+      if (!s || s.photos.length < 2) return;
+      clearTimeout(trackLater.current[s.id]);
+      trackLater.current[s.id] = setTimeout(() => retrack(s), 600);
+    },
+    [setState, sessionOf, retrack],
+  );
+
+  const setPlace = useCallback(
+    (p: PhotoInfo, place: Place) =>
+      setState((s) => {
+        const m = s.photos[p.key]?.marks;
+        return m ? patchPhoto(s, p.key, { marks: { ...m, place } }, Date.now()) : s;
+      }),
+    [setState],
+  );
+
+  // ---------------- Keep, Memory, Reject ----------------
+
+  const ids = useCallback(async (keys: string[]) => {
+    const want = keys.filter(Boolean);
+    if (!want.length || !Native) return [] as string[];
+    const map = await Native.localIds(want).catch(() => ({}) as Record<string, string>);
+    return want.map((k) => map[k]).filter((x): x is string => !!x);
+  }, []);
+
+  /** Back to undecided: out of Memories or Rejected (its proof waits for Clean up). */
+  const keep = useCallback(
+    async (p: PhotoInfo) => {
+      const r = stateRef.current.photos[p.key];
+      if (!r?.verdict || !Native) return;
+      try {
+        if (r.verdict === 'memory') await Native.removeFromAlbum('Memories', [p.id]);
+        if (r.verdict === 'reject') {
+          await Native.removeFromAlbum('Rejected', [p.id]);
+          const proof = await ids([r.proof ?? '']);
+          if (proof.length) {
+            await Native.addToAlbum(OLD_ALBUM, proof);
+            await Native.removeFromAlbum('Rejected', proof);
+          }
+        }
+      } catch {}
+      const s = sessionOf(p.key);
+      setState((st) => addTidy(patchPhoto(st, p.key, { verdict: null, reason: null, proof: null }, Date.now()), s?.id ?? 'loose', [r.proof]));
+    },
+    [ids, sessionOf, setState],
+  );
+
+  const memory = useCallback(
+    async (p: PhotoInfo) => {
+      if (!Native) return;
+      const was = stateRef.current.photos[p.key]?.verdict;
+      if (was === 'memory') return keep(p);
+      if (was === 'reject') await keep(p);
+      try {
+        await Native.addToAlbum('Memories', [p.id]);
+      } catch {
+        return say("Couldn't add it to Memories in Photos.");
+      }
+      setState((s) => patchPhoto(s, p.key, { verdict: 'memory' }, Date.now()));
+      haptic.success();
+      say('Added to Memories', () => keep(p));
+    },
+    [keep, setState, say],
+  );
+
+  const reject = useCallback(
+    async (p: PhotoInfo) => {
+      if (!Native) return;
+      const st = stateRef.current;
+      if (st.photos[p.key]?.verdict === 'memory') await keep(p);
+      const m = st.photos[p.key]?.marks ?? null;
+      const reason = rejectReason(m, st.settings);
+      setBusy('Saving the proof copy…');
+      try {
+        // The original goes in first, so its proof lands right after it in the album.
+        await Native.addToAlbum('Rejected', [p.id]);
+        const saved = await Native.render(
+          JSON.stringify({
+            id: p.id,
+            rect: null,
+            shapes: proofShapes(m, st.settings, p.w / p.h),
+            keepPlace: st.settings.keepPlace,
+            caption: proofCaption({ t: p.t, reason }),
+            keywords: proofKeywords(),
+            album: 'Rejected',
+            suffix: proofSuffix,
+          }),
+        );
+        setState((s) => addMade(patchPhoto(s, p.key, { verdict: 'reject', reason, proof: saved.key }, Date.now()), [saved.key]));
+        haptic.thud();
+        say('Rejected, with a proof copy', () => keep(p));
+      } catch (e) {
+        say(`Couldn't reject it: ${e instanceof Error ? e.message : 'something went wrong'}`);
+      } finally {
+        setBusy(null);
+      }
+    },
+    [keep, setState, say],
+  );
+
+  // ---------------- Crops ----------------
+
+  const lookFor = useCallback(
+    async (p: PhotoInfo): Promise<Look | null> => {
+      const l = stateRef.current.settings.look;
+      if (!l.on) return null;
+      if (l.profile !== 'auto') return { profile: l.profile, strength: l.strength };
+      const known = localRef.current.looks[p.key];
+      if (known) return { profile: known, strength: l.strength };
+      const picked = (await Native?.autoLook(p.id, p.key).catch(() => 'clear' as Profile)) ?? 'clear';
+      setLocal((x) => ({ ...x, looks: { ...x.looks, [p.key]: picked } }));
+      return { profile: picked, strength: l.strength };
+    },
+    [setLocal],
+  );
+
+  /** Moves an old crop out of its album (into Old crops) and takes its iCloud Drive file away. */
+  const retire = useCallback(
+    async (old: CropRec | undefined, size: Size, sessionId: string, replacedFile: string | null) => {
+      if (!old || !Native) return;
+      const [oldId] = await ids([old.asset ?? '']);
+      if (oldId) {
+        await Native.addToAlbum(OLD_ALBUM, [oldId]).catch(() => {});
+        await Native.removeFromAlbum(size.name, [oldId]).catch(() => {});
+      }
+      if (old.file && old.file !== replacedFile) await Native.deleteDrive(size.name, old.file).catch(() => {});
+      setState((s) => addTidy(s, sessionId, [old.asset]));
+    },
+    [ids, setState],
+  );
+
+  const saveCrop = useCallback(
+    async (p: PhotoInfo, size: Size, rect: Rect, o: { stampAt: Pt | null; look: boolean }) => {
+      if (!Native) return;
+      const st = stateRef.current;
+      const s = st.settings;
+      const m = st.photos[p.key]?.marks ?? null;
+      const sessionId = sessionOf(p.key)?.id ?? 'loose';
+      const look = o.look ? await lookFor(p) : null;
+      // This size, plus any made from it (Desktop from iPad).
+      const plan: { size: Size; rect: Rect; derived: boolean }[] = [{ size, rect, derived: false }];
+      for (const d of madeFrom(s.sizes, size.id)) plan.push({ size: d, rect: derivedRect(p, rect, d.ratio), derived: true });
+      setBusy(plan.length > 1 ? `Saving ${plan.map((x) => x.size.name).join(' and ')}…` : `Saving ${size.name}…`);
+      try {
+        for (const step of plan) {
+          const [w, h] = outputSize(step.size, p, step.rect);
+          const spot = s.stamp.on ? (step.derived || !o.stampAt ? spotOf(step.size.stamp, w, h) : draggedSpot(o.stampAt)) : null;
+          const stamp = spot ? { text: stampText(p.t, s.stamp.time), at: spot.at, align: spot.align, px: stampPx(w, h), anchor: !step.derived && o.stampAt ? 'middle' : 'bottom' } : null;
+          const saved = await Native.render(
+            JSON.stringify({
+              id: p.id,
+              rect: step.rect,
+              outW: w,
+              outH: h,
+              look,
+              lookAuto: false,
+              stamp,
+              shapes: [],
+              keepPlace: s.keepPlace,
+              caption: cropCaption({ size: step.size.name, t: p.t, view: m?.view ?? null }),
+              keywords: cropKeywords({ size: step.size.name, view: m?.view ?? null, boat: !!m?.boat, look, derived: step.derived }),
+              album: step.size.name,
+              suffix: fileSuffix(step.size.name),
+              driveFolder: step.size.name,
+            }),
+          );
+          const old = stateRef.current.photos[p.key]?.crops[step.size.id];
+          await retire(old, step.size, sessionId, saved.file || null);
+          const crop: CropRec = { rect: step.rect, asset: saved.key, file: saved.file || null, look: saved.look ?? look, stampAt: step.derived ? null : o.stampAt, at: Date.now() };
+          setState((x) => {
+            const r = x.photos[p.key] ?? emptyRec();
+            return addMade(patchPhoto(x, p.key, { crops: { ...r.crops, [step.size.id]: crop }, skip: r.skip.filter((k) => k !== step.size.id) }, Date.now()), [saved.key]);
+          });
+        }
+        haptic.success();
+        say(plan.length > 1 ? `Saved ${plan.map((x) => x.size.name).join(' and ')}` : `Saved ${size.name}`);
+      } catch (e) {
+        say(`Couldn't save the crop: ${e instanceof Error ? e.message : 'something went wrong'}`);
+      } finally {
+        setBusy(null);
+      }
+    },
+    [lookFor, retire, sessionOf, setState, say],
+  );
+
+  const removeCrop = useCallback(
+    async (p: PhotoInfo, size: Size) => {
+      const st = stateRef.current;
+      const sessionId = sessionOf(p.key)?.id ?? 'loose';
+      const list = [size, ...madeFrom(st.settings.sizes, size.id)];
+      for (const sz of list) {
+        const old = stateRef.current.photos[p.key]?.crops[sz.id];
+        if (!old) continue;
+        await retire(old, sz, sessionId, null);
+        setState((x) => {
+          const crops = { ...(x.photos[p.key]?.crops ?? {}) };
+          delete crops[sz.id];
+          return patchPhoto(x, p.key, { crops }, Date.now());
+        });
+      }
+      haptic.thud();
+      say(`Removed the ${list.map((x) => x.name).join(' and ')} crop. It goes to Recently Deleted with Clean up.`);
+    },
+    [retire, sessionOf, setState, say],
+  );
+
+  const skipSize = useCallback(
+    (p: PhotoInfo, size: Size, skip: boolean) =>
+      setState((s) => {
+        const r = s.photos[p.key] ?? emptyRec();
+        const next = skip ? [...new Set([...r.skip, size.id])] : r.skip.filter((k) => k !== size.id);
+        return patchPhoto(s, p.key, { skip: next }, Date.now());
+      }),
+    [setState],
+  );
+
+  // ---------------- Clean up ----------------
+
+  const cleanupCount = useCallback((s: Session) => cleanupList(state, s.id, s.photos.map((p) => p.key)).length, [state]);
+
+  const cleanup = useCallback(
+    async (s: Session) => {
+      if (!Native) return 0;
+      const keys = cleanupList(stateRef.current, s.id, s.photos.map((p) => p.key));
+      if (!keys.length) return 0;
+      const local = await ids(keys);
+      // iOS shows its own "Allow Frame to delete…?" here.
+      const ok = local.length ? await Native.deletePhotos(local).catch(() => false) : true;
+      if (!ok) return 0;
+      setState((st) => markGone(st, keys));
+      haptic.thud();
+      say(`Moved ${keys.length} to Recently Deleted. You can get them back for 30 days.`);
+      refresh();
+      return keys.length;
+    },
+    [ids, setState, say, refresh],
+  );
+
+  // ---------------- Settings ----------------
+
+  const setSettings = useCallback((patch: Partial<Settings>) => setState((s) => patchSettings(s, patch, Date.now())), [setState]);
+
+  const renameSize = useCallback(
+    (size: Size, name: string) => {
+      const old = size.name;
+      setState((s) => patchSettings(s, { sizes: s.settings.sizes.map((x) => (x.id === size.id ? { ...x, name } : x)) }, Date.now()));
+      Native?.renameSize(old, name).catch(() => {});
+    },
+    [setState],
+  );
+
+  const value: Ctx = {
+    ready,
+    access,
+    state,
+    settings: state.settings,
+    photos: visible,
+    sessions,
+    byKey,
+    rec,
+    session,
+    pickSession: (id) => setLocal((l) => ({ ...l, session: id })),
+    tracking,
+    busy,
+    notice,
+    say,
+    clearNotice,
+    askAccess,
+    refresh,
+    mark,
+    setPlace,
+    keep,
+    memory,
+    reject,
+    saveCrop,
+    removeCrop,
+    skipSize,
+    cleanup,
+    cleanupCount,
+    setSettings,
+    renameSize,
+    lookFor,
+    opened,
+    clearOpened: () => setOpened(null),
+    cloud,
+  };
+  return <FrameContext.Provider value={value}>{children}</FrameContext.Provider>;
+}

@@ -1,0 +1,72 @@
+{
+  "expo": {
+    "name": "Frame",
+    "slug": "frame",
+    "scheme": "frame",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0E1116",
+    "ios": {
+      "bundleIdentifier": "com.brianmangaru.frame",
+      "appleTeamId": "2QT89FAU2Y",
+      "supportsTablet": true,
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSPhotoLibraryUsageDescription": "Frame shows your photos so you can sort them after a shoot, and keeps its albums (Memories, Rejected and your crop sizes) in order.",
+        "NSPhotoLibraryAddUsageDescription": "Frame saves your crops and proof copies to Photos.",
+        "PHPhotoLibraryPreventAutomaticLimitedAccessAlert": true,
+        "NSUbiquitousContainers": {
+          "iCloud.com.brianmangaru.frame": {
+            "NSUbiquitousContainerIsDocumentScopePublic": true,
+            "NSUbiquitousContainerName": "Frame",
+            "NSUbiquitousContainerSupportedFolderLevels": "Any"
+          }
+        },
+        "BGTaskSchedulerPermittedIdentifiers": [
+          "com.brianmangaru.frame.prep"
+        ],
+        "UIBackgroundModes": [
+          "processing"
+        ],
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait"
+        ],
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ]
+      },
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.brianmangaru.frame"
+        ],
+        "com.apple.developer.icloud-container-identifiers": [
+          "iCloud.com.brianmangaru.frame"
+        ],
+        "com.apple.developer.ubiquity-container-identifiers": [
+          "iCloud.com.brianmangaru.frame"
+        ],
+        "com.apple.developer.icloud-services": [
+          "CloudDocuments"
+        ]
+      },
+      "icon": {
+        "light": "./assets/icon.png",
+        "dark": "./assets/icon-dark.png",
+        "tinted": "./assets/icon-tinted.png"
+      }
+    },
+    "plugins": [
+      "@bacons/apple-targets"
+    ],
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "owner": "bsmangaru",
+    "android": {}
+  }
+}
