@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Photos
+import PhotosUI
 import UIKit
 
 private let group = "group.com.brianmangaru.frame"
@@ -14,8 +15,8 @@ public class FramePhotosModule: Module {
     Name("FramePhotos")
     Events("onLibrary")
 
-    OnCreate {
-      self.changes = Watcher { [weak self] in self?.sendEvent("onLibrary", [:]) }
+    OnCreate { [weak self] in
+      self?.changes = Watcher { [weak self] in self?.sendEvent("onLibrary", [:]) }
     }
 
     OnDestroy {
