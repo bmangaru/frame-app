@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import type { Go } from '../../App';
@@ -14,6 +14,7 @@ import Photo from '../components/Photo';
 import { TopBar } from '../components/ui';
 import { useFrame } from '../frame';
 import * as haptic from '../haptics';
+import { MOTION, timing } from '../motion';
 import { carMiddle, derivedRect, fullRect, madeFrom, offTarget, outputSize, pickable, placeOnCar, startRect, TARGET, zoomFactor } from '../sizes';
 import { spotOf, stampPx, stampText } from '../stamp';
 import { ACCENT, C } from '../theme';
@@ -109,7 +110,7 @@ export default function CropScreen({ go }: { go: Go }) {
 
   const saved = rec.crops[size.id];
   const rect = rects[size.id] ?? saved?.rect ?? startRect(p, size, marks);
-  const stampAt = size.id in stamps ? stamps[size.id] : saved?.stampAt ?? null;
+  const stampAt = size.id in stamps ? stamps[size.id] : (saved?.stampAt ?? null);
   const setRect = (r: Rect) => {
     setLive(null);
     setRects((x) => ({ ...x, [size.id]: r }));
@@ -220,7 +221,7 @@ export default function CropScreen({ go }: { go: Go }) {
       <Ionicons name="finger-print-outline" size={20} color={ACCENT} />
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={{ color: C.text, fontSize: 15 }}>{tip}</Text>
-        <Text style={{ color: C.sub, fontSize: 12 }}>Pinch with two fingers to zoom in</Text>
+        <Text style={{ color: C.sub, fontSize: 12 }}>Pinch to zoom in, drag to move around</Text>
       </View>
       <Pressable accessibilityRole="button" onPress={() => setMarking(null)} hitSlop={8}>
         <Text style={{ color: ACCENT, fontSize: 15, fontWeight: '700' }}>Cancel</Text>
@@ -430,9 +431,7 @@ function Checks({ marks, flags, tracking, reason, verdict }: { marks: Marks | nu
     return (
       <View style={[st.card, { flexDirection: 'row', gap: 10, alignItems: 'center' }]}>
         <Ionicons name="information-circle-outline" size={18} color={C.sub} />
-        <Text style={{ color: C.sub, fontSize: 14, lineHeight: 19, flex: 1 }}>
-          {verdict === 'reject' && reason ? reason : 'Mark the car and boat once, and Frame follows them through the rest of the shoot.'}
-        </Text>
+        <Text style={{ color: C.sub, fontSize: 14, lineHeight: 19, flex: 1 }}>{verdict === 'reject' && reason ? reason : 'Mark the car and boat once, and Frame follows them through the rest of the shoot.'}</Text>
       </View>
     );
   const far = flags.find((x) => x.kind === 'boatFar');
@@ -443,9 +442,7 @@ function Checks({ marks, flags, tracking, reason, verdict }: { marks: Marks | nu
       {far ? (
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-            <Text style={{ color: far.bad ? C.red : C.green, fontSize: 15, fontWeight: '700' }}>
-              {boatZone(far.value, far.limit) === 'close' ? 'Close · best detail' : boatZone(far.value, far.limit) === 'middle' ? 'Middle' : 'Too far'}
-            </Text>
+            <Text style={{ color: far.bad ? C.red : C.green, fontSize: 15, fontWeight: '700' }}>{boatZone(far.value, far.limit) === 'close' ? 'Close · best detail' : boatZone(far.value, far.limit) === 'middle' ? 'Middle' : 'Too far'}</Text>
             <Text style={{ color: C.sub, fontSize: 13 }}>boat {Math.round(far.value * 10) / 10}% of frame</Text>
           </View>
           <View style={{ height: 8, borderRadius: 4, flexDirection: 'row', overflow: 'hidden' }}>
@@ -662,13 +659,58 @@ function Stage({
       scheduleOnRN(live, dx);
     }
   };
+  // While marking, pinch and drag zoom a magnifier over the whole picture (the crop itself doesn't move),
+  // so you can get right up to the back of the car. It goes back to normal when you're done marking.
+  const vz = useSharedValue(1);
+  const vx = useSharedValue(0);
+  const vy = useSharedValue(0);
+  const v0 = useSharedValue({ z: 1, x: 0, y: 0, fx: 0, fy: 0 });
+  useEffect(() => {
+    if (marking) return;
+    vz.value = withTiming(1, timing(MOTION.base));
+    vx.value = withTiming(0, timing(MOTION.base));
+    vy.value = withTiming(0, timing(MOTION.base));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marking]);
+  const keepView = () => {
+    'worklet';
+    vx.value = Math.min(0, Math.max(areaW - areaW * vz.value, vx.value));
+    vy.value = Math.min(0, Math.max(areaH - areaH * vz.value, vy.value));
+  };
+  const viewStyle = useAnimatedStyle(() => ({ transform: [{ translateX: vx.value }, { translateY: vy.value }, { scale: vz.value }] }));
+  const lookPan = Gesture.Pan()
+    .enabled(marking)
+    .minDistance(10)
+    .onBegin(() => {
+      v0.value = { z: vz.value, x: vx.value, y: vy.value, fx: 0, fy: 0 };
+    })
+    .onUpdate((e) => {
+      vx.value = v0.value.x + e.translationX;
+      vy.value = v0.value.y + e.translationY;
+      keepView();
+    });
+  const lookPinch = Gesture.Pinch()
+    .enabled(marking)
+    .onBegin((e) => {
+      v0.value = { z: vz.value, x: vx.value, y: vy.value, fx: e.focalX, fy: e.focalY };
+    })
+    .onUpdate((e) => {
+      const z = Math.min(8, Math.max(1, v0.value.z * e.scale));
+      // Zoom around where your fingers are.
+      vx.value = v0.value.fx - ((v0.value.fx - v0.value.x) * z) / v0.value.z;
+      vy.value = v0.value.fy - ((v0.value.fy - v0.value.y) * z) / v0.value.z;
+      vz.value = z;
+      keepView();
+    });
   const tap = Gesture.Tap()
     .enabled(marking)
     .maxDuration(400)
     .onEnd((e) => {
-      // Where on the photo: the frame shows rect, so map the tap through it (works outside the frame too).
+      // Undo the magnifier, then map through the frame (works outside the frame too).
+      const px = (e.x - vx.value) / vz.value;
+      const py = (e.y - vy.value) / vz.value;
       const hh = (w.value * pw) / (ratio * ph);
-      scheduleOnRN(tapAt, x.value + ((e.x - fx) * w.value) / fw, y.value + ((e.y - fy) * hh) / fh);
+      scheduleOnRN(tapAt, x.value + ((px - fx) * w.value) / fw, y.value + ((py - fy) * hh) / fh);
     });
   const pan = Gesture.Pan()
     .enabled(!marking)
@@ -686,22 +728,8 @@ function Stage({
       report();
     })
     .onEnd(() => scheduleOnRN(commit));
-  // While marking: two fingers move the photo, so you can zoom in close before tapping.
-  const pan2 = Gesture.Pan()
-    .enabled(marking)
-    .minPointers(2)
-    .onBegin(() => {
-      sx.value = x.value;
-      sy.value = y.value;
-    })
-    .onUpdate((e) => {
-      const hh = (w.value * pw) / (ratio * ph);
-      x.value = sx.value - (e.translationX * w.value) / fw;
-      y.value = sy.value - (e.translationY * hh) / fh;
-      keep();
-    })
-    .onEnd(() => scheduleOnRN(commit));
   const pinch = Gesture.Pinch()
+    .enabled(!marking)
     .onBegin(() => {
       sw.value = w.value;
       sx.value = x.value + w.value / 2;
@@ -711,7 +739,7 @@ function Stage({
       const nw = Math.min(full[2], Math.max(full[2] / 6, sw.value / e.scale));
       w.value = nw;
       // Snapped on its spot: zoom around the car so it stays there.
-      x.value = snapped.value && !marking && hasCar ? cx0 - tx * nw : sx.value - nw / 2;
+      x.value = snapped.value && hasCar ? cx0 - tx * nw : sx.value - nw / 2;
       y.value = sy.value - (nw * pw) / (ratio * ph) / 2;
       keep();
       report();
@@ -729,49 +757,77 @@ function Stage({
   const target = marks?.car ? marks.place : null;
   return (
     <View style={{ width: areaW, height: areaH, overflow: 'hidden', alignSelf: 'center' }}>
-      <GestureDetector gesture={Gesture.Race(Gesture.Simultaneous(pan, pan2, pinch), tap)}>
+      <GestureDetector gesture={Gesture.Race(Gesture.Simultaneous(pan, pinch, lookPan, lookPinch), tap)}>
         <View style={StyleSheet.absoluteFill}>
-          <Animated.View style={[{ position: 'absolute', left: fx, top: fy, width: cw, height: ch, transformOrigin: 'left top' }, photoStyle]}>
-            <Photo assetId={photo.id} maxPx={3200} style={{ width: cw, height: ch }} />
-            <MarksLayer marks={marks} w={cw} h={ch} pending={pending} />
+          <Animated.View style={[StyleSheet.absoluteFill, { transformOrigin: 'left top' }, viewStyle]}>
+            <Animated.View style={[{ position: 'absolute', left: fx, top: fy, width: cw, height: ch, transformOrigin: 'left top' }, photoStyle]}>
+              <Photo assetId={photo.id} maxPx={3200} style={{ width: cw, height: ch }} />
+              <MarksLayer marks={marks} w={cw} h={ch} pending={pending} />
+            </Animated.View>
+            {/* Outside the frame, dimmed. */}
+            <View pointerEvents="none" style={[st.dim, { left: 0, top: 0, width: areaW, height: fy }]} />
+            <View pointerEvents="none" style={[st.dim, { left: 0, top: fy + fh, width: areaW, height: areaH - fy - fh }]} />
+            <View pointerEvents="none" style={[st.dim, { left: 0, top: fy, width: fx, height: fh }]} />
+            <View pointerEvents="none" style={[st.dim, { left: fx + fw, top: fy, width: areaW - fx - fw, height: fh }]} />
+            <View pointerEvents="none" style={{ position: 'absolute', left: fx, top: fy, width: fw, height: fh, borderWidth: 2, borderColor: C.text }}>
+              <Guides size={size} w={fw - 4} h={fh - 4} lockscreen={!hideLock} />
+              {target === 'center' ? <View style={{ position: 'absolute', left: (fw - 4) / 2, top: 0, bottom: 0, width: 1, backgroundColor: C.orange, opacity: 0.8 }} /> : null}
+              {target === 'left' || target === 'right' ? (
+                <View
+                  style={{
+                    position: 'absolute',
+                    left: (fw - 4) * (target === 'left' ? 1 / 3 : 2 / 3) - 14,
+                    top: (fh - 4) * (2 / 3) - 14,
+                    width: 28,
+                    height: 28,
+                    borderRadius: 14,
+                    borderWidth: 2,
+                    borderStyle: 'dashed',
+                    borderColor: C.orange,
+                  }}
+                />
+              ) : null}
+              {derived ? (
+                <View
+                  style={{
+                    position: 'absolute',
+                    left: ((derived[0] - rect[0]) / rect[2]) * (fw - 4),
+                    top: ((derived[1] - rect[1]) / rect[3]) * (fh - 4),
+                    width: (derived[2] / rect[2]) * (fw - 4),
+                    height: (derived[3] / rect[3]) * (fh - 4),
+                    borderWidth: 1.5,
+                    borderStyle: 'dashed',
+                    borderColor: '#FFD23E',
+                  }}
+                >
+                  <Text style={{ color: '#FFD23E', fontSize: 11, fontWeight: '700', margin: 4 }}>Desktop (saved with iPad)</Text>
+                </View>
+              ) : null}
+            </View>
           </Animated.View>
-          {/* Outside the frame, dimmed. */}
-          <View pointerEvents="none" style={[st.dim, { left: 0, top: 0, width: areaW, height: fy }]} />
-          <View pointerEvents="none" style={[st.dim, { left: 0, top: fy + fh, width: areaW, height: areaH - fy - fh }]} />
-          <View pointerEvents="none" style={[st.dim, { left: 0, top: fy, width: fx, height: fh }]} />
-          <View pointerEvents="none" style={[st.dim, { left: fx + fw, top: fy, width: areaW - fx - fw, height: fh }]} />
-          <View pointerEvents="none" style={{ position: 'absolute', left: fx, top: fy, width: fw, height: fh, borderWidth: 2, borderColor: C.text }}>
-            <Guides size={size} w={fw - 4} h={fh - 4} lockscreen={!hideLock} />
-            {target === 'center' ? <View style={{ position: 'absolute', left: (fw - 4) / 2, top: 0, bottom: 0, width: 1, backgroundColor: C.orange, opacity: 0.8 }} /> : null}
-            {target === 'left' || target === 'right' ? (
-              <View style={{ position: 'absolute', left: (fw - 4) * (target === 'left' ? 1 / 3 : 2 / 3) - 14, top: (fh - 4) * (2 / 3) - 14, width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderStyle: 'dashed', borderColor: C.orange }} />
-            ) : null}
-            {derived ? (
-              <View
-                style={{
-                  position: 'absolute',
-                  left: ((derived[0] - rect[0]) / rect[2]) * (fw - 4),
-                  top: ((derived[1] - rect[1]) / rect[3]) * (fh - 4),
-                  width: (derived[2] / rect[2]) * (fw - 4),
-                  height: (derived[3] / rect[3]) * (fh - 4),
-                  borderWidth: 1.5,
-                  borderStyle: 'dashed',
-                  borderColor: '#FFD23E',
-                }}
-              >
-                <Text style={{ color: '#FFD23E', fontSize: 11, fontWeight: '700', margin: 4 }}>Desktop (saved with iPad)</Text>
-              </View>
-            ) : null}
-          </View>
         </View>
       </GestureDetector>
-      {spot && stamp ? <StampMark text={stamp.text} spot={spot} middle={!!stamp.at} fontPx={fontPx} frame={{ x: fx, y: fy, w: fw, h: fh }} onMove={onStamp} /> : null}
+      {spot && stamp && !marking ? <StampMark text={stamp.text} spot={spot} middle={!!stamp.at} fontPx={fontPx} frame={{ x: fx, y: fy, w: fw, h: fh }} onMove={onStamp} /> : null}
     </View>
   );
 }
 
 /** The date stamp on the crop. Drag it to move it on this photo. */
-function StampMark({ text, spot, middle, fontPx, frame, onMove }: { text: string; spot: { at: Pt; align: 'left' | 'center' | 'right' }; middle: boolean; fontPx: number; frame: { x: number; y: number; w: number; h: number }; onMove: (at: Pt) => void }) {
+function StampMark({
+  text,
+  spot,
+  middle,
+  fontPx,
+  frame,
+  onMove,
+}: {
+  text: string;
+  spot: { at: Pt; align: 'left' | 'center' | 'right' };
+  middle: boolean;
+  fontPx: number;
+  frame: { x: number; y: number; w: number; h: number };
+  onMove: (at: Pt) => void;
+}) {
   const [tw, setTw] = useState(0);
   const th = fontPx * 1.3;
   const ax = frame.x + spot.at[0] * frame.w;
@@ -798,7 +854,10 @@ function StampMark({ text, spot, middle, fontPx, frame, onMove }: { text: string
   return (
     <GestureDetector gesture={drag}>
       <Animated.View hitSlop={14} style={[{ position: 'absolute', left, top, paddingHorizontal: 2 }, style]} onLayout={(e) => setTw(e.nativeEvent.layout.width)}>
-        <Text accessibilityLabel={`Date stamp, ${text}. Drag to move it.`} style={{ color: 'rgba(255,255,255,0.88)', fontSize: Math.max(7, fontPx), fontWeight: '600', textShadowColor: 'rgba(0,0,0,0.45)', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } }}>
+        <Text
+          accessibilityLabel={`Date stamp, ${text}. Drag to move it.`}
+          style={{ color: 'rgba(255,255,255,0.88)', fontSize: Math.max(7, fontPx), fontWeight: '600', textShadowColor: 'rgba(0,0,0,0.45)', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } }}
+        >
           {text}
         </Text>
       </Animated.View>
@@ -814,4 +873,3 @@ const st = StyleSheet.create({
   tool: { flex: 1, height: 44, borderRadius: 12, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
   dim: { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.6)' },
 });
-
