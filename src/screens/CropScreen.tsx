@@ -132,6 +132,16 @@ export default function CropScreen({ go }: { go: Go }) {
       return c;
     });
   };
+  // The date stamp, for any size: turning it on or off here changes that size's setting (Setup › sizes too).
+  const stampOn = f.settings.stamp.on && size.stamp !== 'off';
+  const setStampFor = (on: boolean) => {
+    // Tall crops get it centered at the bottom, wide and square ones bottom right.
+    const spot = size.stamp !== 'off' ? size.stamp : size.ratio < 1 ? 'bm' : 'br';
+    f.setSettings({
+      stamp: on ? { ...f.settings.stamp, on: true } : f.settings.stamp,
+      sizes: f.settings.sizes.map((x) => (x.id === size.id ? { ...x, stamp: on ? spot : 'off' } : x)),
+    });
+  };
   const reset = () => {
     haptic.tick();
     setRect(startRect(p, size, marks));
@@ -262,6 +272,7 @@ export default function CropScreen({ go }: { go: Go }) {
       ) : null}
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         <Toggle on={look} label={look && lookName ? `Frame look · ${lookName}` : 'Frame look'} onPress={() => setLook((x) => !x)} />
+        <Toggle on={stampOn} label={stampOn ? `Date on ${size.name} ✓` : `Add date to ${size.name}`} onPress={() => setStampFor(!stampOn)} />
         {stampAt ? <Toggle on={false} label="Put the date stamp back" onPress={() => setStamps((x) => ({ ...x, [size.id]: null }))} /> : null}
         {size.guide === 'vertical' || size.guide === 'ipad' ? <Toggle on={f.hideLock} label={f.hideLock ? 'Show lock screen' : 'Hide lock screen'} onPress={() => f.setHideLock(!f.hideLock)} /> : null}
         {kids.length ? (
@@ -298,7 +309,7 @@ export default function CropScreen({ go }: { go: Go }) {
       marks={marks}
       pending={marking}
       onTap={marking ? onTap : null}
-      stamp={f.settings.stamp.on && size.stamp !== 'off' ? { text: stampText(p.t, f.settings.stamp.time), at: stampAt, px: stampPx(ow, oh), ow, oh } : null}
+      stamp={stampOn ? { text: stampText(p.t, f.settings.stamp.time), at: stampAt, px: stampPx(ow, oh), ow, oh } : null}
       onStamp={(at) => setStamps((x) => ({ ...x, [size.id]: at }))}
       derived={derived[0] ? derivedRect(p, rect, derived[0].ratio) : null}
     />
