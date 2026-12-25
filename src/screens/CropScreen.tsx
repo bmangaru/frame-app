@@ -15,7 +15,7 @@ import { TopBar } from '../components/ui';
 import { useFrame } from '../frame';
 import * as haptic from '../haptics';
 import { MOTION, timing } from '../motion';
-import { carMiddle, derivedRect, fullRect, madeFrom, offTarget, outputSize, pickable, placeOnCar, startRect, TARGET, zoomFactor } from '../sizes';
+import { carMiddle, clampRect, derivedRect, fullRect, madeFrom, offTarget, outputSize, pickable, placeOnCar, startRect, TARGET, zoomFactor } from '../sizes';
 import { spotOf, stampPx, stampText } from '../stamp';
 import { ACCENT, C } from '../theme';
 import type { Marks, PhotoInfo, Place, Pt, Rect, Size, View as ViewKind } from '../types';
@@ -141,6 +141,18 @@ export default function CropScreen({ go }: { go: Go }) {
       stamp: on ? { ...f.settings.stamp, on: true } : f.settings.stamp,
       sizes: f.settings.sizes.map((x) => (x.id === size.id ? { ...x, stamp: on ? spot : 'off' } : x)),
     });
+  };
+  // Fine zoom: 1× is the biggest crop the photo allows. Zooms around the middle, or around the car
+  // when it's on its spot (so it stays centered).
+  const full = fullRect(p, size.ratio);
+  const zoomOf = (r: Rect) => full[2] / r[2];
+  const zoomTo = (z: number) => {
+    const nw = full[2] / Math.min(MAX_ZOOM, Math.max(1, z));
+    const nh = (nw * p.w) / (size.ratio * p.h);
+    const cm = carMiddle(marks);
+    const onCar = cm && marks && off && Math.abs(off[0]) < SNAP;
+    const nx = onCar ? cm[0] - TARGET[marks.place][0] * nw : rect[0] + rect[2] / 2 - nw / 2;
+    setRect(clampRect([nx, rect[1] + rect[3] / 2 - nh / 2, nw, nh]));
   };
   const reset = () => {
     haptic.tick();
@@ -282,6 +294,7 @@ export default function CropScreen({ go }: { go: Go }) {
           <Toggle on={rec.skip.includes(size.id)} label={rec.skip.includes(size.id) ? `Skipped for ${size.name}` : `Skip for ${size.name}`} danger onPress={() => f.skipSize(p, size, !rec.skip.includes(size.id))} />
         )}
       </View>
+      <ZoomSlider value={zoomOf(rect)} onChange={zoomTo} />
       {zoom > 1.6 ? <Text style={{ color: C.orange, fontSize: 12 }}>Zoomed in {zoom.toFixed(1)}× here, so it may look a little soft.</Text> : null}
       <Text style={{ color: C.sub, fontSize: 12 }}>
         Saves at {ow} × {oh}
@@ -533,6 +546,71 @@ function Big({ label, icon, fg, bg, onPress, strong, grow = 1 }: { label: string
         {label}
       </Text>
     </Pressable>
+  );
+}
+
+/** How far the zoom slider goes (6× the biggest crop, the same as pinching). */
+const MAX_ZOOM = 6;
+
+/**
+ * Fine zoom: a slider (slow and smooth: it moves on a curve, so small zooms get most of the track),
+ * plus − and + for tiny steps (half a percent each). Shows the zoom as you go.
+ */
+function ZoomSlider({ value, onChange }: { value: number; onChange: (z: number) => void }) {
+  const [w, setW] = useState(0);
+  const toT = (z: number) => Math.log(z) / Math.log(MAX_ZOOM);
+  const toZ = (t: number) => Math.pow(MAX_ZOOM, Math.min(1, Math.max(0, t)));
+  const t = toT(value);
+  const startT = useSharedValue(0);
+  const width = useSharedValue(0);
+  useEffect(() => {
+    width.value = w;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [w]);
+  const move = (nt: number) => onChange(toZ(nt));
+  const drag = Gesture.Pan()
+    .minDistance(0)
+    .onBegin((e) => {
+      startT.value = width.value ? e.x / width.value : 0;
+      scheduleOnRN(move, startT.value);
+    })
+    .onUpdate((e) => {
+      if (!width.value) return;
+      scheduleOnRN(move, startT.value + e.translationX / width.value);
+    });
+  const step = (k: number) => {
+    haptic.tick();
+    onChange(value * k);
+  };
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ color: C.sub, fontSize: 12, fontWeight: '700', letterSpacing: 0.8 }}>ZOOM</Text>
+        <Text style={{ color: C.text, fontSize: 13, fontWeight: '600' }}>{value.toFixed(2)}×</Text>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Zoom out a little" onPress={() => step(1 / 1.005)} style={st.zoomBtn}>
+          <Ionicons name="remove" size={20} color={C.text} />
+        </Pressable>
+        <GestureDetector gesture={drag}>
+          <View
+            accessibilityRole="adjustable"
+            accessibilityLabel="Zoom"
+            accessibilityValue={{ text: `${value.toFixed(2)} times` }}
+            onLayout={(e) => setW(e.nativeEvent.layout.width)}
+            style={{ flex: 1, height: 44, justifyContent: 'center' }}
+          >
+            <View style={{ height: 6, borderRadius: 3, backgroundColor: C.line }}>
+              <View style={{ width: `${t * 100}%`, height: 6, borderRadius: 3, backgroundColor: ACCENT }} />
+            </View>
+            <View style={{ position: 'absolute', left: Math.max(0, t * w - 13), width: 26, height: 26, borderRadius: 13, backgroundColor: C.text, borderWidth: 3, borderColor: ACCENT }} />
+          </View>
+        </GestureDetector>
+        <Pressable accessibilityRole="button" accessibilityLabel="Zoom in a little" onPress={() => step(1.005)} style={st.zoomBtn}>
+          <Ionicons name="add" size={20} color={C.text} />
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -883,4 +961,5 @@ const st = StyleSheet.create({
   seg: { flex: 1, height: 38, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   tool: { flex: 1, height: 44, borderRadius: 12, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
   dim: { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.6)' },
+  zoomBtn: { width: 44, height: 44, borderRadius: 12, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
 });
