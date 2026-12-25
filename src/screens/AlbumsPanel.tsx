@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import type { Go } from '../../App';
+import Loading, { count } from '../components/Loading';
 import Photo from '../components/Photo';
 import { type AlbumInfo, useFrame } from '../frame';
 import * as haptic from '../haptics';
@@ -11,7 +12,7 @@ import { ACCENT, C } from '../theme';
 export default function AlbumsPanel({ go }: { go: Go }) {
   const f = useFrame();
   const [list, setList] = useState<AlbumInfo[] | null>(null);
-  const [opening, setOpening] = useState<string | null>(null);
+  const [opening, setOpening] = useState<AlbumInfo | null>(null);
   useEffect(() => {
     let gone = false;
     f.albums().then((a) => !gone && setList(a));
@@ -23,7 +24,7 @@ export default function AlbumsPanel({ go }: { go: Go }) {
 
   const open = async (a: AlbumInfo) => {
     haptic.tap();
-    setOpening(a.id);
+    setOpening(a);
     try {
       const photos = await f.albumPhotos(a);
       if (f.openWork(a.name, photos)) go.page({ name: 'work' });
@@ -32,6 +33,8 @@ export default function AlbumsPanel({ go }: { go: Go }) {
       setOpening(null);
     }
   };
+
+  if (opening) return <Loading title={`Opening ${opening.name}`} detail={`${count(opening.count)} ${opening.count === 1 ? 'photo' : 'photos'}`} coverId={opening.cover} />;
 
   return (
     <View style={{ gap: 10 }}>
@@ -49,11 +52,11 @@ export default function AlbumsPanel({ go }: { go: Go }) {
               {a.name}
             </Text>
             <Text style={{ color: C.sub, fontSize: 13 }}>
-              {a.count} {a.count === 1 ? 'photo' : 'photos'}
+              {count(a.count)} {a.count === 1 ? 'photo' : 'photos'}
             </Text>
           </View>
           <View style={{ paddingHorizontal: 12, height: 34, borderRadius: 999, backgroundColor: C.tealDeep, justifyContent: 'center' }}>
-            {opening === a.id ? <ActivityIndicator color={ACCENT} /> : <Text style={{ color: ACCENT, fontSize: 13, fontWeight: '700' }}>Open all</Text>}
+            <Text style={{ color: ACCENT, fontSize: 13, fontWeight: '700' }}>Open all</Text>
           </View>
         </Pressable>
       ))}

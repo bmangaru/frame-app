@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Go } from '../../App';
 import Photo from '../components/Photo';
+import Loading from '../components/Loading';
 import { Button, IconButton } from '../components/ui';
 import { useFrame } from '../frame';
 import * as haptic from '../haptics';
@@ -14,6 +15,12 @@ export default function StartScreen({ go }: { go: Go }) {
   const f = useFrame();
   const [picking, setPicking] = useState(false);
   if (f.access !== 'full' && f.access !== 'limited') return <AccessGate />;
+  if (picking)
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+        <Loading title="Getting your photos" detail="Pick in Apple's window, then Add" />
+      </SafeAreaView>
+    );
 
   const pick = async () => {
     haptic.tap();

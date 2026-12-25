@@ -1,13 +1,14 @@
 import { StatusBar } from 'expo-status-bar';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Text, View } from 'react-native';
-import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import Animated from 'react-native-reanimated';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
 import OverlayFrame from './src/components/Overlay';
 import Sheet from './src/components/Sheet';
 import { FrameProvider, useFrame } from './src/frame';
-import { listEnter, listExit, MOTION } from './src/motion';
+import { FLICK, listEnter, listExit, MOTION, timing } from './src/motion';
 import AlbumsPanel from './src/screens/AlbumsPanel';
 import CropScreen from './src/screens/CropScreen';
 import FindPanel from './src/screens/FindPanel';
@@ -134,52 +135,86 @@ function SheetBody({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** A short line at the bottom ("Added to Memories"), sometimes with Undo. Tap to close it. */
+/** How far down from the top notices sit: under the screen's title row. */
+const NOTICE_TOP = 64;
+
+/** A short line at the top ("Added to Memories"), sometimes with Undo. Swipe it up, or tap it, to close it. */
 function NoticeBar() {
   const { notice, clearNotice, busy } = useFrame();
   const insets = useSafeAreaInsets();
+  const y = useSharedValue(0);
+  useEffect(() => {
+    y.value = 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notice?.id]);
+  const swipe = Gesture.Pan()
+    .activeOffsetY([-8, 8])
+    .onUpdate((e) => {
+      y.value = Math.min(0, e.translationY);
+    })
+    .onEnd((e) => {
+      if (e.translationY < -24 || e.velocityY < -FLICK) {
+        y.value = withTiming(-160, timing(MOTION.fast), (done) => {
+          if (done) scheduleOnRN(clearNotice);
+        });
+      } else {
+        y.value = withTiming(0, timing(MOTION.fast));
+      }
+    });
+  const style = useAnimatedStyle(() => ({ transform: [{ translateY: y.value }], opacity: 1 + y.value / 160 }));
   if (!notice || busy) return null;
   return (
-    <Animated.View key={notice.id} entering={listEnter} exiting={listExit} style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 16, alignItems: 'center' }}>
-      {notice.undo ? (
-        <View style={{ width: '100%', maxWidth: 520, minHeight: 56, backgroundColor: '#2A313B', borderRadius: 16, paddingLeft: 18, paddingRight: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <Text accessibilityRole="alert" style={{ color: C.text, fontSize: 15, flexShrink: 1 }}>
-            {notice.text}
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              notice.undo?.();
-              clearNotice();
-            }}
-            style={{ height: 44, paddingHorizontal: 14, justifyContent: 'center' }}
-          >
-            <Text style={{ color: ACCENT, fontSize: 15, fontWeight: '700' }}>Undo</Text>
-          </Pressable>
-        </View>
-      ) : (
-        <Pressable accessibilityRole="alert" onPress={clearNotice} style={{ maxWidth: 520, backgroundColor: '#2A313B', borderRadius: 16, paddingHorizontal: 18, paddingVertical: 14 }}>
-          <Text style={{ color: C.text, fontSize: 15, lineHeight: 20, textAlign: 'center' }}>{notice.text}</Text>
-        </Pressable>
-      )}
+    <Animated.View key={notice.id} entering={listEnter} exiting={listExit} style={{ position: 'absolute', left: 16, right: 16, top: insets.top + NOTICE_TOP, alignItems: 'center' }}>
+      <GestureDetector gesture={swipe}>
+        <Animated.View style={[{ width: '100%', maxWidth: 520 }, style]}>
+          {notice.undo ? (
+            <View style={[nb.box, { paddingLeft: 18, paddingRight: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }]}>
+              <Text accessibilityRole="alert" style={{ color: C.text, fontSize: 15, flexShrink: 1 }}>
+                {notice.text}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  notice.undo?.();
+                  clearNotice();
+                }}
+                style={{ height: 44, paddingHorizontal: 14, justifyContent: 'center' }}
+              >
+                <Text style={{ color: ACCENT, fontSize: 15, fontWeight: '700' }}>Undo</Text>
+              </Pressable>
+              <View style={nb.grip} />
+            </View>
+          ) : (
+            <Pressable accessibilityRole="alert" accessibilityHint="Swipe up or tap to close" onPress={clearNotice} style={[nb.box, { paddingHorizontal: 18, paddingVertical: 14, justifyContent: 'center' }]}>
+              <Text style={{ color: C.text, fontSize: 15, lineHeight: 20, textAlign: 'center' }}>{notice.text}</Text>
+              <View style={nb.grip} />
+            </Pressable>
+          )}
+        </Animated.View>
+      </GestureDetector>
     </Animated.View>
   );
 }
 
-/** "Saving Vertical…" while a crop or proof is being made. */
+/** "Saving Vertical…" while a crop or proof is being made. Sits at the top, out of the way of your buttons. */
 function BusyBar() {
   const { busy } = useFrame();
   const insets = useSafeAreaInsets();
   if (!busy) return null;
   return (
-    <Animated.View entering={listEnter} exiting={listExit} style={{ position: 'absolute', left: 16, right: 16, bottom: insets.bottom + 16, alignItems: 'center' }}>
-      <View accessibilityRole="progressbar" style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: '#2A313B', borderRadius: 16, paddingHorizontal: 18, height: 56 }}>
+    <Animated.View pointerEvents="none" entering={listEnter} exiting={listExit} style={{ position: 'absolute', left: 16, right: 16, top: insets.top + NOTICE_TOP, alignItems: 'center' }}>
+      <View accessibilityRole="progressbar" style={[nb.box, { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 18 }]}>
         <ActivityIndicator color={ACCENT} />
         <Text style={{ color: C.text, fontSize: 15 }}>{busy}</Text>
       </View>
     </Animated.View>
   );
 }
+
+const nb = StyleSheet.create({
+  box: { minHeight: 56, backgroundColor: '#2A313B', borderRadius: 16, shadowColor: '#000', shadowOpacity: 0.45, shadowRadius: 16, shadowOffset: { width: 0, height: 6 } },
+  grip: { position: 'absolute', left: '50%', bottom: 5, width: 36, height: 4, marginLeft: -18, borderRadius: 2, backgroundColor: '#5A6472' },
+});
 
 function renderPage(page: PageName, go: Go) {
   switch (page.name) {

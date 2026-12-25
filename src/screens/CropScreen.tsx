@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, type ScrollViewInstance, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,6 +8,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import type { Go } from '../../App';
 import { assess, boatZone, zoneBar, type Flag } from '../checks';
 import Guides from '../components/Guides';
+import Loading, { count } from '../components/Loading';
 import { MarksLayer } from '../components/Overlays';
 import Photo from '../components/Photo';
 import { TopBar } from '../components/ui';
@@ -56,6 +57,12 @@ export default function CropScreen({ go }: { go: Go }) {
   const [lookName, setLookName] = useState<string | null>(null);
   const [marking, setMarking] = useState<Marking>(null);
   const [view, setView] = useState<ViewKind>(lastView);
+  // Draw a loading screen first: a big album takes a moment to lay out, and this shows it's coming.
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setShown(true), 60);
+    return () => clearTimeout(t);
+  }, []);
   const marks = rec.marks;
 
   // A new photo: start fresh, on the first size it doesn't have yet.
@@ -75,6 +82,13 @@ export default function CropScreen({ go }: { go: Go }) {
   }, [p?.key, look]);
 
   const size = sizes.find((s) => s.id === sid) ?? sizes[0];
+  if (!shown && p && f.work) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
+        <Loading title={`Opening ${f.work.title}`} detail={`${count(n)} ${n === 1 ? 'photo' : 'photos'}${i > 0 ? ` · picking up at ${i + 1}` : ''}`} coverId={p.id} onCancel={go.back} />
+      </SafeAreaView>
+    );
+  }
   if (!p || !size || !f.work) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
@@ -325,37 +339,54 @@ export default function CropScreen({ go }: { go: Go }) {
   );
 }
 
-/** The photos you're working through. Tap one to jump to it. Dots: red rejected, purple memory, green cropped. */
+/**
+ * The photos you're working through. Tap one to jump to it. Dots: red rejected, purple memory, green cropped.
+ * Only the ones near you are drawn, so a 1,000-photo album opens quickly.
+ */
 function Strip({ list, index, onIndex, big }: { list: PhotoInfo[]; index: number; onIndex: (n: number) => void; big: boolean }) {
   const f = useFrame();
-  const ref = useRef<ScrollViewInstance>(null);
+  const ref = useRef<FlatList<PhotoInfo>>(null);
   const w = big ? 120 : 60;
   const h = big ? 80 : 44;
+  const step = w + 8;
   useEffect(() => {
-    ref.current?.scrollTo({ x: Math.max(0, index * (w + 8) - w * 2), animated: true });
-  }, [index, w]);
+    ref.current?.scrollToOffset({ offset: Math.max(0, index * step - step * 2), animated: true });
+  }, [index, step]);
   return (
-    <ScrollView ref={ref} horizontal showsHorizontalScrollIndicator={false} style={{ maxHeight: h + 24, flexGrow: 0, backgroundColor: C.bg }} contentContainerStyle={{ gap: 8, padding: 12 }}>
-      {list.map((q, k) => {
+    <FlatList
+      ref={ref}
+      horizontal
+      data={list}
+      keyExtractor={(q) => q.key}
+      showsHorizontalScrollIndicator={false}
+      style={{ maxHeight: h + 24, flexGrow: 0, backgroundColor: C.bg }}
+      contentContainerStyle={{ padding: 12 }}
+      getItemLayout={(_, k) => ({ length: step, offset: 12 + step * k, index: k })}
+      initialScrollIndex={Math.max(0, index - 2)}
+      initialNumToRender={14}
+      maxToRenderPerBatch={10}
+      windowSize={5}
+      removeClippedSubviews
+      renderItem={({ item: q, index: k }) => {
         const r = f.rec(q.key);
         const dot = r.verdict === 'reject' ? C.red : r.verdict === 'memory' ? C.purple : Object.keys(r.crops).length ? C.green : null;
         return (
           <Pressable
-            key={q.key}
             accessibilityRole="button"
             accessibilityLabel={`Photo ${k + 1}`}
             onPress={() => {
               haptic.tick();
               onIndex(k);
             }}
-            style={{ width: w, height: h, borderRadius: 8, overflow: 'hidden', borderWidth: 2, borderColor: k === index ? ACCENT : 'transparent', opacity: k === index ? 1 : 0.7 }}
+            style={{ width: w, height: h, marginRight: 8, borderRadius: 8, overflow: 'hidden', borderWidth: 2, borderColor: k === index ? ACCENT : 'transparent', opacity: k === index ? 1 : 0.7 }}
           >
             <Photo assetId={q.id} maxPx={big ? 300 : 160} style={{ width: '100%', height: '100%' }} />
             {dot ? <View style={{ position: 'absolute', right: 4, top: 4, width: 10, height: 10, borderRadius: 5, backgroundColor: dot }} /> : null}
           </Pressable>
         );
-      })}
-    </ScrollView>
+      }}
+      extraData={[index, f.state.photos]}
+    />
   );
 }
 
