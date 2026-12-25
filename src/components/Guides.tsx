@@ -54,13 +54,20 @@ export default function Guides({ size, w, h, thirds = true, lockscreen = true }:
         {thirds ? (
           <G>
             {/* Thirds (dashed) and the middle (blue), as in the desktop cropper. */}
-            <G stroke="rgba(255,255,255,0.33)" strokeWidth={1} strokeDasharray="6 5">
+            {/* A soft dark edge under each white dash, so the thirds show on bright sky and dark road alike. */}
+            <G stroke="rgba(0,0,0,0.45)" strokeWidth={3} strokeDasharray="10 6">
               <Line x1={w / 3} y1={0} x2={w / 3} y2={h} />
               <Line x1={(2 * w) / 3} y1={0} x2={(2 * w) / 3} y2={h} />
               <Line x1={0} y1={h / 3} x2={w} y2={h / 3} />
               <Line x1={0} y1={(2 * h) / 3} x2={w} y2={(2 * h) / 3} />
             </G>
-            <G stroke="rgba(62,166,255,0.55)" strokeWidth={1}>
+            <G stroke="rgba(255,255,255,0.9)" strokeWidth={1.5} strokeDasharray="10 6">
+              <Line x1={w / 3} y1={0} x2={w / 3} y2={h} />
+              <Line x1={(2 * w) / 3} y1={0} x2={(2 * w) / 3} y2={h} />
+              <Line x1={0} y1={h / 3} x2={w} y2={h / 3} />
+              <Line x1={0} y1={(2 * h) / 3} x2={w} y2={(2 * h) / 3} />
+            </G>
+            <G stroke="rgba(62,166,255,0.85)" strokeWidth={1.5}>
               <Line x1={w / 2} y1={0} x2={w / 2} y2={h} />
               <Line x1={0} y1={h / 2} x2={w} y2={h / 2} />
             </G>
