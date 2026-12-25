@@ -23,7 +23,7 @@ export type Notice = { id: number; text: string; undo?: () => void };
 /** The photos you're working through in Crop: picked, an album, or one shoot. */
 export type Work = { title: string; keys: string[]; index: number };
 export type AlbumInfo = { id: string; name: string; count: number; cover: string | null };
-type Local = { session: string | null; looks: Record<string, Profile>; work?: Work | null; extra?: PhotoInfo[] };
+type Local = { session: string | null; looks: Record<string, Profile>; work?: Work | null; extra?: PhotoInfo[]; size?: string | null };
 
 type Ctx = {
   ready: boolean;
@@ -65,6 +65,9 @@ type Ctx = {
   /** Opens photos to work through. Resolves false if there was nothing to open. */
   openWork: (title: string, list: PhotoInfo[], startKey?: string) => boolean;
   setWorkIndex: (n: number) => void;
+  /** The crop size you last picked in Crop. The next photo opens on it too. */
+  lastSize: string | null;
+  setLastSize: (id: string) => void;
   /** The next photo in the set; says so when you reach the end. */
   next: () => void;
   closeWork: () => void;
@@ -618,6 +621,8 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
     workPhotos,
     openWork,
     setWorkIndex,
+    lastSize: local.size ?? null,
+    setLastSize: (id) => setLocal((l) => (l.size === id ? l : { ...l, size: id })),
     next,
     closeWork,
     pickPhotos,

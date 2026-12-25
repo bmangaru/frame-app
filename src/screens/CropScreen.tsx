@@ -50,7 +50,7 @@ export default function CropScreen({ go }: { go: Go }) {
   const wide = width >= 900 && width > height;
   const sizes = pickable(f.settings.sizes);
   const rec = f.rec(p?.key ?? '');
-  const [sid, setSid] = useState<string | undefined>(undefined);
+  const [sid, setSid] = useState<string | undefined>(f.lastSize ?? undefined);
   const [rects, setRects] = useState<Record<string, Rect>>({});
   const [stamps, setStamps] = useState<Record<string, Pt | null>>({});
   const [look, setLook] = useState(f.settings.look.on);
@@ -70,7 +70,9 @@ export default function CropScreen({ go }: { go: Go }) {
     setRects({});
     setStamps({});
     setMarking(null);
-    setSid(sizes.find((s) => !rec.crops[s.id] && !rec.skip.includes(s.id))?.id ?? sizes[0]?.id);
+    // Stay on the size you were using (say iPad) instead of jumping back to the first one.
+    const kept = sizes.find((s) => s.id === f.lastSize);
+    setSid(kept?.id ?? sizes.find((s) => !rec.crops[s.id] && !rec.skip.includes(s.id))?.id ?? sizes[0]?.id);
     if (rec.marks?.view) setView(rec.marks.view);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p?.key]);
@@ -186,6 +188,7 @@ export default function CropScreen({ go }: { go: Go }) {
             onPress={() => {
               haptic.tick();
               setSid(s.id);
+              f.setLastSize(s.id);
             }}
             style={[st.chip, on ? { backgroundColor: ACCENT } : done ? { backgroundColor: C.greenDeep } : null]}
           >
@@ -557,7 +560,9 @@ function Stage({
   derived: Rect | null;
 }) {
   const full = useMemo(() => fullRect(photo, size.ratio), [photo, size.ratio]);
-  const fw = Math.min(areaW - 32, (areaH - 16) * size.ratio);
+  // With a Desktop outline (iPad crops), leave room beside the frame so the whole outline shows.
+  const spread = derived ? Math.max(1, derived[2] / rect[2]) : 1;
+  const fw = Math.min((areaW - 32) / spread, (areaH - 16) * size.ratio);
   const fh = fw / size.ratio;
   const fx = (areaW - fw) / 2;
   const fy = (areaH - fh) / 2;
