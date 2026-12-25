@@ -945,7 +945,7 @@ function StampMark({
       <Animated.View hitSlop={14} style={[{ position: 'absolute', left, top, paddingHorizontal: 2 }, style]} onLayout={(e) => setTw(e.nativeEvent.layout.width)}>
         <Text
           accessibilityLabel={`Date stamp, ${text}. Drag to move it.`}
-          style={{ color: 'rgba(255,255,255,0.88)', fontSize: Math.max(7, fontPx), fontWeight: '600', textShadowColor: 'rgba(0,0,0,0.45)', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } }}
+          style={{ color: '#FFFFFF', fontSize: Math.max(7, fontPx), fontWeight: '600', textShadowColor: 'rgba(0,0,0,0.65)', textShadowRadius: 3, textShadowOffset: { width: 0, height: 1 } }}
         >
           {text}
         </Text>

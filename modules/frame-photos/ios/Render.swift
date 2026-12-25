@@ -26,6 +26,11 @@ enum Render {
     let album: String?
     let suffix: String
     let driveFolder: String?
+    /// "jpeg" saves a plain sRGB JPEG to Photos (the Photos widget), anything else HEIC.
+    let format: String
+    /// How white the date stamp is (0–1) and how dark its shadow (0–1). Sent from the app so they can change with a quick update.
+    let stampWhite: CGFloat
+    let stampShadow: CGFloat
 
     init(_ d: [String: Any]) throws {
       guard let id = d["id"] as? String else { throw FrameError("No photo to save") }
@@ -44,6 +49,10 @@ enum Render {
       album = d["album"] as? String
       suffix = (d["suffix"] as? String) ?? ""
       driveFolder = d["driveFolder"] as? String
+      format = (d["format"] as? String) ?? "heic"
+      let st = d["stamp"] as? [String: Any]
+      stampWhite = CGFloat((st?["white"] as? Double) ?? 1)
+      stampShadow = CGFloat((st?["shadow"] as? Double) ?? 0.65)
     }
   }
 
@@ -101,7 +110,14 @@ enum Render {
     // 6. Files with the caption, keywords, date (and place, if kept).
     let meta = metadata(from: props, job: job, asset: asset)
     var ext = "HEIC"
-    var photo = encode(cg, type: UTType.heic, quality: 0.9, meta: meta)
+    var photo: Data?
+    if job.format == "jpeg" {
+      // The Photos widget: a plain sRGB JPEG, like the ones that worked from the PC.
+      ext = "JPG"
+      photo = encode(toSRGB(cg), type: UTType.jpeg, quality: 0.95, meta: meta)
+    } else {
+      photo = encode(cg, type: UTType.heic, quality: 0.9, meta: meta)
+    }
     if photo == nil {
       ext = "JPG"
       photo = encode(cg, type: UTType.jpeg, quality: 0.93, meta: meta)
@@ -197,12 +213,12 @@ enum Render {
       if let st = job.stamp {
         c.setShadow(offset: .zero, blur: 0, color: nil)
         let shadow = NSShadow()
-        shadow.shadowColor = UIColor(white: 0, alpha: 0.45)
+        shadow.shadowColor = UIColor(white: 0, alpha: job.stampShadow)
         shadow.shadowOffset = CGSize(width: 0, height: st.px * 0.08)
         shadow.shadowBlurRadius = st.px * 0.25
         let str = NSAttributedString(string: st.text, attributes: [
           .font: UIFont.systemFont(ofSize: st.px, weight: .semibold),
-          .foregroundColor: UIColor(white: 1, alpha: 0.88),
+          .foregroundColor: UIColor(white: 1, alpha: job.stampWhite),
           .kern: st.px * 0.02,
           .shadow: shadow,
         ])

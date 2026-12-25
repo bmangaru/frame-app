@@ -18,6 +18,9 @@ const PHOTOS_KEY = 'frame.photos';
 const LOCAL_KEY = 'frame.local';
 /** Old crops and proofs you took back wait here (inside the Frame folder) until Clean up. */
 export const OLD_ALBUM = 'Old crops';
+/** The saved date stamp: fully white, with a soft dark shadow so it shows on pale ground too. */
+export const STAMP_WHITE = 1;
+export const STAMP_SHADOW = 0.65;
 
 export type Notice = { id: number; text: string; undo?: () => void };
 /** The photos you're working through in Crop: picked, an album, or one shoot. */
@@ -428,7 +431,7 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
         for (const step of plan) {
           const [w, h] = outputSize(step.size, p, step.rect);
           const spot = s.stamp.on ? (step.derived || !o.stampAt ? spotOf(step.size.stamp, w, h) : draggedSpot(o.stampAt)) : null;
-          const stamp = spot ? { text: stampText(p.t, s.stamp.time), at: spot.at, align: spot.align, px: stampPx(w, h), anchor: !step.derived && o.stampAt ? 'middle' : 'bottom' } : null;
+          const stamp = spot ? { text: stampText(p.t, s.stamp.time), at: spot.at, align: spot.align, px: stampPx(w, h), anchor: !step.derived && o.stampAt ? 'middle' : 'bottom', white: STAMP_WHITE, shadow: STAMP_SHADOW } : null;
           const saved = await Native.render(
             JSON.stringify({
               id: p.id,
@@ -445,6 +448,8 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
               album: step.size.name,
               suffix: fileSuffix(step.size.name),
               driveFolder: step.size.name,
+              // The Photos widget gets a plain JPEG; everything else full-quality HEIC.
+              format: step.size.guide === 'widget' ? 'jpeg' : 'heic',
             }),
           );
           const old = stateRef.current.photos[p.key]?.crops[step.size.id];
