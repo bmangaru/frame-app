@@ -1,8 +1,9 @@
 # Frame
 
-Brian's photo app, the fourth in the suite after Commute, Lift and Den. Right after a shoot at the river it shows the
-new photos one by one: Reject, Memory or Crop. Crops go into albums in Photos (inside a "Frame" folder) and into
-iCloud Drive › Frame, so the PC wallpaper slideshow can use Frame › Desktop directly.
+Brian's photo app, the fourth in the suite after Commute, Lift and Den. Pick photos with Apple's picker, or open a
+whole album, then work through them in Crop: crop for each size, Reject, Memory or Save, then Next. Crops go into
+albums in Photos (inside a "Frame" folder) and into iCloud Drive › Frame, so the PC wallpaper slideshow can use
+Frame › Desktop directly.
 
 ## Updating
 
@@ -14,7 +15,7 @@ iCloud Drive › Frame, so the PC wallpaper slideshow can use Frame › Desktop 
 
 - `App.tsx`: pages and sheets. New pages go here.
 - `src/frame.tsx`: everything that saves: marks, verdicts, crops, albums, iCloud sync, the share inbox.
-- `src/screens/`: Review, Crop, Reject, Session, Setup, sizes, date stamp, look, find by date.
+- `src/screens/`: Start (Pick photos, Open an album), Crop (the review: marks, checks, Reject, Memory, Save), Reject, Setup, sizes, date stamp, look, find by date.
 - `src/sizes.ts`, `src/checks.ts`, `src/sessions.ts`, `src/tracking.ts`, `src/stamp.ts`, `src/meta.ts`, `src/proof.ts`, `src/state.ts`:
   the rules, with tests in `tests/` (`npm test`).
 - `modules/frame-photos`: the Swift side (Photos, saving HEIC/JPEG, the Frame look, following the car and boat, iCloud, background prep).

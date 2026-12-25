@@ -14,7 +14,13 @@ const NativePhoto: React.ComponentType<Props> | null = Platform.OS === 'ios' ? r
  * In a browser (pretend data) it draws a simple scene instead.
  */
 export default function Photo({ assetId, maxPx = 2048, fit = false, style }: Props) {
-  if (NativePhoto) return <NativePhoto assetId={assetId} maxPx={maxPx} fit={fit} style={[{ backgroundColor: C.photo }, style] as any} />;
+  // The black goes on a plain view behind the photo, not on the photo view itself, so it can never cover the picture.
+  if (NativePhoto)
+    return (
+      <View style={[{ backgroundColor: C.photo, overflow: 'hidden' }, style]}>
+        <NativePhoto assetId={assetId} maxPx={maxPx} fit={fit} style={{ flex: 1 }} />
+      </View>
+    );
   return (
     <View style={[{ backgroundColor: C.photo, overflow: 'hidden' }, style]}>
       <DemoPicture id={assetId} />

@@ -10,6 +10,8 @@ private let group = "group.com.brianmangaru.frame"
 /// PhotoView.swift: showing a photo. FrameAppDelegate.swift: background prep.
 public class FramePhotosModule: Module {
   private var changes: Watcher?
+  /// Kept while Apple's photo picker is open (the picker only holds it weakly).
+  private var picker: PickerDelegate?
 
   public func definition() -> ModuleDefinition {
     Name("FramePhotos")
@@ -43,6 +45,21 @@ public class FramePhotosModule: Module {
     }.runOnQueue(.main)
 
     // ---------------- Your photos ----------------
+
+    /// Apple's photo picker: the same one other apps use. Resolves with the photos you picked.
+    AsyncFunction("pickPhotos") { (promise: Promise) -> Void in
+      self.pickPhotos(promise)
+    }.runOnQueue(.main)
+
+    /// Favorites and your albums, with counts.
+    AsyncFunction("albums") { () -> [[String: Any]] in
+      return Library.albums()
+    }
+
+    /// Every photo in one album, oldest first.
+    AsyncFunction("albumPhotos") { (id: String) -> [[String: Any]] in
+      return Library.albumPhotos(id)
+    }
 
     /// Photos taken after `sinceMs` (0 = all), oldest first.
     AsyncFunction("photos") { (sinceMs: Double) -> [[String: Any]] in
@@ -143,6 +160,30 @@ public class FramePhotosModule: Module {
     }
   }
 
+  private func pickPhotos(_ promise: Promise) {
+    let windows = UIApplication.shared.connectedScenes.compactMap { (scene: UIScene) -> UIViewController? in
+      return (scene as? UIWindowScene)?.keyWindow?.rootViewController
+    }
+    guard var top = windows.first else {
+      promise.resolve([[String: Any]]())
+      return
+    }
+    while let shown = top.presentedViewController { top = shown }
+    var config = PHPickerConfiguration(photoLibrary: PHPhotoLibrary.shared())
+    config.filter = .images
+    config.selectionLimit = 0
+    config.selection = .ordered
+    config.preferredAssetRepresentationMode = .current
+    let delegate = PickerDelegate { [weak self] (ids: [String]) in
+      self?.picker = nil
+      promise.resolve(Library.infos(ids: ids))
+    }
+    picker = delegate
+    let vc = PHPickerViewController(configuration: config)
+    vc.delegate = delegate
+    top.present(vc, animated: true)
+  }
+
   private func photos(_ sinceMs: Double) -> [[String: Any]] {
     changes?.start()
     return Library.list(sinceMs: sinceMs)
@@ -196,6 +237,20 @@ public class FramePhotosModule: Module {
     store.removeObject(forKey: "frame.inbox")
     guard let data = try? JSONSerialization.data(withJSONObject: items) else { return "[]" }
     return String(data: data, encoding: .utf8) ?? "[]"
+  }
+}
+
+/// Hears back from Apple's photo picker: the ids of what you picked (none if you cancelled).
+final class PickerDelegate: NSObject, PHPickerViewControllerDelegate {
+  private let done: ([String]) -> Void
+  init(_ done: @escaping ([String]) -> Void) {
+    self.done = done
+    super.init()
+  }
+
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true)
+    done(results.compactMap { (r: PHPickerResult) -> String? in r.assetIdentifier })
   }
 }
 

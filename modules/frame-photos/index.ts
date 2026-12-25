@@ -7,6 +7,8 @@ type Sub = { remove(): void };
 export type Access = 'full' | 'limited' | 'denied' | 'ask';
 export type Saved = { id: string; key: string; file: string; look?: { profile: Profile; strength: number } };
 export type RawTrack = { car?: number[]; boat?: number[]; carSure?: number; boatSure?: number };
+export type RawPhoto = Omit<PhotoInfo, 'lat' | 'lon'> & { lat?: number; lon?: number };
+export type RawAlbum = { id: string; name: string; count: number; cover?: string | null };
 export type InboxItem = { t: number; w: number; h: number };
 
 /** Frame's native side (modules/frame-photos/ios). */
@@ -15,7 +17,13 @@ export type NativeFrame = {
   access(): Access;
   askAccess(): Promise<Access>;
   pickMore(): Promise<void>;
-  photos(sinceMs: number): Promise<(Omit<PhotoInfo, 'lat' | 'lon'> & { lat?: number; lon?: number })[]>;
+  photos(sinceMs: number): Promise<RawPhoto[]>;
+  /** Apple's photo picker. Resolves with what you picked (empty if you cancelled). */
+  pickPhotos(): Promise<RawPhoto[]>;
+  /** Your albums (and Favorites), with how many photos each has. */
+  albums(): Promise<RawAlbum[]>;
+  /** Every photo in an album, oldest first. */
+  albumPhotos(id: string): Promise<RawPhoto[]>;
   localIds(keys: string[]): Promise<Record<string, string>>;
   addToAlbum(album: string, ids: string[]): Promise<void>;
   removeFromAlbum(album: string, ids: string[]): Promise<void>;
@@ -43,6 +51,12 @@ function demoModule(): NativeFrame {
     askAccess: async () => 'full',
     pickMore: async () => {},
     photos: async (since) => DEMO_PHOTOS.filter((p) => p.t > since).map((p) => ({ ...p, lat: p.lat ?? undefined, lon: p.lon ?? undefined })),
+    pickPhotos: async () => (await wait(300), DEMO_PHOTOS.slice(0, 6).map((p) => ({ ...p, lat: p.lat ?? undefined, lon: p.lon ?? undefined }))),
+    albums: async () => [
+      { id: 'river', name: 'River', count: DEMO_PHOTOS.length, cover: DEMO_PHOTOS[0]?.id ?? null },
+      { id: 'fav', name: 'Favorites', count: 4, cover: DEMO_PHOTOS[3]?.id ?? null },
+    ],
+    albumPhotos: async (id) => (id === 'fav' ? DEMO_PHOTOS.slice(0, 4) : DEMO_PHOTOS).map((p) => ({ ...p, lat: p.lat ?? undefined, lon: p.lon ?? undefined })),
     localIds: async (keys) => Object.fromEntries(keys.map((k) => [k, k.replace(/^cloud-/, '')])),
     addToAlbum: async () => {},
     removeFromAlbum: async () => {},

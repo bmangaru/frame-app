@@ -145,6 +145,14 @@ export function cleanupList(s: State, session: string, keys: string[]): string[]
   return [...new Set(out)].filter((k) => !dead.has(k));
 }
 
+/** Everything Clean up would take, across all your shoots: rejects and their proofs, plus old crops. */
+export function cleanupAll(s: State, keys: string[]): string[] {
+  const out = new Set<string>();
+  for (const id of Object.keys(s.tidy)) for (const k of cleanupList(s, id, [])) out.add(k);
+  for (const k of cleanupList(s, '', keys)) out.add(k);
+  return [...out];
+}
+
 export const parse = (text: string | null): unknown => {
   if (!text) return null;
   try {

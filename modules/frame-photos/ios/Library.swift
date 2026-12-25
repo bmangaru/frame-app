@@ -38,8 +38,13 @@ enum Library {
       if a.mediaSubtypes.contains(.photoScreenshot) || made.contains(a.localIdentifier) { return }
       assets.append(a)
     }
+    return infos(assets)
+  }
+
+  /// What JavaScript needs to know about each photo: ids, when, size and where.
+  static func infos(_ assets: [PHAsset]) -> [[String: Any]] {
     let keys = cloudKeys(assets.map { $0.localIdentifier })
-    return assets.map { a in
+    return assets.map { (a: PHAsset) -> [String: Any] in
       var d: [String: Any] = [
         "id": a.localIdentifier,
         "key": keys[a.localIdentifier] ?? a.localIdentifier,
@@ -53,6 +58,52 @@ enum Library {
       }
       return d
     }
+  }
+
+  /// Photos by id, in the order given (ones that are gone are left out).
+  static func infos(ids: [String]) -> [[String: Any]] {
+    let found = PHAsset.fetchAssets(withLocalIdentifiers: ids, options: nil)
+    var byId: [String: PHAsset] = [:]
+    found.enumerateObjects { (a: PHAsset, _: Int, _: UnsafeMutablePointer<ObjCBool>) in byId[a.localIdentifier] = a }
+    return infos(ids.compactMap { byId[$0] })
+  }
+
+  // MARK: Albums
+
+  /// Favorites, then your own albums (inside folders too), with how many photos each has.
+  static func albums() -> [[String: Any]] {
+    var out: [[String: Any]] = []
+    let photosOnly = PHFetchOptions()
+    photosOnly.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+    photosOnly.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+    func add(_ c: PHAssetCollection) {
+      let assets = PHAsset.fetchAssets(in: c, options: photosOnly)
+      if assets.count == 0 { return }
+      var d: [String: Any] = ["id": c.localIdentifier, "name": c.localizedTitle ?? "Album", "count": assets.count]
+      if let cover = assets.firstObject?.localIdentifier { d["cover"] = cover }
+      out.append(d)
+    }
+    PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumFavorites, options: nil)
+      .enumerateObjects { (c: PHAssetCollection, _: Int, _: UnsafeMutablePointer<ObjCBool>) in add(c) }
+    func walk(_ list: PHFetchResult<PHCollection>) {
+      list.enumerateObjects { (c: PHCollection, _: Int, _: UnsafeMutablePointer<ObjCBool>) in
+        if let album = c as? PHAssetCollection { add(album) }
+        else if let folder = c as? PHCollectionList { walk(PHCollection.fetchCollections(in: folder, options: nil)) }
+      }
+    }
+    walk(PHCollectionList.fetchTopLevelUserCollections(with: nil))
+    return out
+  }
+
+  /// Every photo in one album, oldest first.
+  static func albumPhotos(_ id: String) -> [[String: Any]] {
+    guard let c = PHAssetCollection.fetchAssetCollections(withLocalIdentifiers: [id], options: nil).firstObject else { return [] }
+    let o = PHFetchOptions()
+    o.predicate = NSPredicate(format: "mediaType == %d", PHAssetMediaType.image.rawValue)
+    o.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: true)]
+    var assets: [PHAsset] = []
+    PHAsset.fetchAssets(in: c, options: o).enumerateObjects { (a: PHAsset, _: Int, _: UnsafeMutablePointer<ObjCBool>) in assets.append(a) }
+    return infos(assets)
   }
 
   /// Crops and proofs Frame saved (on this or your other device): everything in Frame's crop albums,

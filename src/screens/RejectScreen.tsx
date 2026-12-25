@@ -52,7 +52,7 @@ export default function RejectScreen({ photoKey, go }: { photoKey: string; go: G
                 </View>
               ))
             ) : (
-              <Text style={{ color: C.sub, fontSize: 15, paddingVertical: 14, lineHeight: 21 }}>Nothing marked on this photo, so the proof copy just says Rejected. Mark the car and boat in Review to have Frame measure it.</Text>
+              <Text style={{ color: C.sub, fontSize: 15, paddingVertical: 14, lineHeight: 21 }}>Nothing marked on this photo, so the proof copy just says Rejected. Mark the car and boat in Crop to have Frame measure it.</Text>
             )}
           </View>
           <View style={{ flexDirection: 'row', gap: 10, backgroundColor: C.redDeep, borderRadius: 16, padding: 14 }}>
@@ -70,6 +70,8 @@ export default function RejectScreen({ photoKey, go }: { photoKey: string; go: G
           onPress={() => {
             go.back();
             f.reject(p);
+            // Crop moves on to the next photo, like Memory.
+            if (f.workPhotos.some((x) => x.key === p.key)) f.next();
           }}
           style={{ flex: 1, backgroundColor: C.red }}
         />

@@ -8,36 +8,35 @@ import OverlayFrame from './src/components/Overlay';
 import Sheet from './src/components/Sheet';
 import { FrameProvider, useFrame } from './src/frame';
 import { listEnter, listExit, MOTION } from './src/motion';
+import AlbumsPanel from './src/screens/AlbumsPanel';
 import CropScreen from './src/screens/CropScreen';
 import FindPanel from './src/screens/FindPanel';
 import LookScreen from './src/screens/LookScreen';
 import RejectScreen from './src/screens/RejectScreen';
-import ReviewScreen from './src/screens/ReviewScreen';
-import SessionScreen from './src/screens/SessionScreen';
-import SessionsPanel from './src/screens/SessionsPanel';
 import SetupScreen from './src/screens/SetupScreen';
 import SizeEditor from './src/screens/SizeEditor';
+import StartScreen from './src/screens/StartScreen';
 import StampScreen from './src/screens/StampScreen';
+import { sessionTitle } from './src/sessions';
 import { ACCENT, C } from './src/theme';
 import UpdateGate from './src/UpdateGate';
 
 /** Full pages that slide in from the right. Add new ones here and in renderPage. */
 export type PageName =
-  | { name: 'crop'; key: string; size?: string }
+  | { name: 'work' }
   | { name: 'reject'; key: string }
-  | { name: 'session'; id: string }
   | { name: 'setup' }
   | { name: 'size'; id: string | null }
   | { name: 'stamp' }
   | { name: 'look'; key: string | null };
 /** Sheets that rise from the bottom. */
-export type SheetName = { name: 'sessions' } | { name: 'find' };
+export type SheetName = { name: 'albums' } | { name: 'find' };
 
 export type Go = {
   page: (p: PageName) => void;
   sheet: (s: SheetName) => void;
   back: () => void;
-  /** Jump the review screen to a photo (and its shoot). */
+  /** Open a photo's shoot in Crop, at that photo. */
   show: (key: string) => void;
 };
 
@@ -49,7 +48,6 @@ function Router() {
   const [closing, setClosing] = useState<number | null>(null);
   const [sheet, setSheet] = useState<SheetName | null>(null);
   const [shown, setShown] = useState<SheetName | null>(null);
-  const [focus, setFocus] = useState<{ key: string; n: number } | null>(null);
   const nextKey = useRef(1);
   const pagesRef = useRef(pages);
   pagesRef.current = pages;
@@ -78,16 +76,18 @@ function Router() {
         const top = pagesRef.current[pagesRef.current.length - 1];
         if (top) setClosing((c) => c ?? top.key);
       },
-      show: (key) =>
-        afterSheet(() => {
-          setPages([]);
-          setFocus({ key, n: Date.now() });
-        }),
+      show: (key) => {
+        const s = frame.sessions.find((x) => x.photos.some((p) => p.key === key));
+        const p = frame.byKey.get(key);
+        const list = s?.photos ?? (p ? [p] : []);
+        if (!frame.openWork(s ? `Shoot · ${sessionTitle(s.start, Date.now())}` : 'Shared photo', list, key)) return;
+        afterSheet(() => setPages([{ key: nextKey.current++, page: { name: 'work' } }]));
+      },
     }),
-    [afterSheet],
+    [afterSheet, frame],
   );
 
-  // A photo sent with the share button opens straight in Review.
+  // A photo sent with the share button opens straight in Crop, with the rest of its shoot.
   useEffect(() => {
     if (!frame.opened) return;
     go.show(frame.opened.key);
@@ -98,7 +98,7 @@ function Router() {
 
   return (
     <View style={{ flex: 1, backgroundColor: C.bg }}>
-      <ReviewScreen go={go} focus={focus} />
+      <StartScreen go={go} />
       {pages.map((e) => (
         <OverlayFrame
           key={e.key}
@@ -115,7 +115,7 @@ function Router() {
       ))}
       <Sheet visible={!!sheet} onClose={() => setSheet(null)}>
         <SheetBody>
-          {shown?.name === 'sessions' ? <SessionsPanel go={go} /> : null}
+          {shown?.name === 'albums' ? <AlbumsPanel go={go} /> : null}
           {shown?.name === 'find' ? <FindPanel go={go} /> : null}
         </SheetBody>
       </Sheet>
@@ -183,12 +183,10 @@ function BusyBar() {
 
 function renderPage(page: PageName, go: Go) {
   switch (page.name) {
-    case 'crop':
-      return <CropScreen photoKey={page.key} sizeId={page.size} go={go} />;
+    case 'work':
+      return <CropScreen go={go} />;
     case 'reject':
       return <RejectScreen photoKey={page.key} go={go} />;
-    case 'session':
-      return <SessionScreen id={page.id} go={go} />;
     case 'setup':
       return <SetupScreen go={go} />;
     case 'size':

@@ -6,7 +6,7 @@ import { proofShapes } from '../src/proof.ts';
 import { groupSessions, sessionTitle } from '../src/sessions.ts';
 import { BUILT_IN, derivedRect, describeSize, fullRect, healSizes, moveSize, nameProblem, newSize, offTarget, outputSize, parseSize, pickable, placeOnCar, ratioText, rectAt, startRect, zoomFactor } from '../src/sizes.ts';
 import { findByStamp, spotOf, stampPx, stampText } from '../src/stamp.ts';
-import { addTidy, cleanupList, defaultSettings, emptyRec, emptyState, markGone, mergeStates, patchPhoto, patchSettings, readState } from '../src/state.ts';
+import { addTidy, cleanupAll, cleanupList, defaultSettings, emptyRec, emptyState, markGone, mergeStates, patchPhoto, patchSettings, readState } from '../src/state.ts';
 import { applyTrack, boxOf, movePoints, trackJobs } from '../src/tracking.ts';
 import type { Marks, PhotoInfo, PhotoRec, State } from '../src/types.ts';
 
@@ -345,4 +345,15 @@ test('state: clean up list, and deleted photos stay deleted on the other device'
   const merged = mergeStates(other, s);
   assert.deepEqual(cleanupList(merged, 'sess', ['r1', 'm1']), []);
   assert.deepEqual(merged.tidy, {});
+});
+
+test('state: clean up everything takes rejects from any shoot plus every old crop, once each', () => {
+  let s: State = emptyState();
+  s = patchPhoto(s, 'r1', { verdict: 'reject', proof: 'p1' }, 1);
+  s = patchPhoto(s, 'r2', { verdict: 'reject', proof: null }, 1);
+  s = addTidy(s, 'a', ['old-1']);
+  s = addTidy(s, 'b', ['old-2', 'old-1']);
+  assert.deepEqual(cleanupAll(s, ['r1', 'r2', 'x']).sort(), ['old-1', 'old-2', 'p1', 'r1', 'r2']);
+  s = markGone(s, ['r1', 'p1']);
+  assert.deepEqual(cleanupAll(s, ['r1', 'r2']).sort(), ['old-1', 'old-2', 'r2']);
 });

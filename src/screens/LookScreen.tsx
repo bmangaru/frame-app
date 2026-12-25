@@ -26,7 +26,7 @@ export default function LookScreen({ photoKey, go }: { photoKey: string | null; 
   const f = useFrame();
   const s = f.settings;
   const { width } = useWindowDimensions();
-  const p = (photoKey ? f.byKey.get(photoKey) : null) ?? f.session?.photos[0] ?? null;
+  const p = (photoKey ? f.byKey.get(photoKey) : null) ?? f.workPhotos[f.work?.index ?? 0] ?? f.session?.photos[0] ?? null;
   const [after, setAfter] = useState('');
   const [auto, setAuto] = useState<Profile | null>(null);
   const [split, setSplit] = useState(0.5);

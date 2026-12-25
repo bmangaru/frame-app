@@ -9,7 +9,7 @@ import { proofShapes } from './proof';
 import { groupSessions } from './sessions';
 import { derivedRect, madeFrom, outputSize } from './sizes';
 import { draggedSpot, spotOf, stampPx, stampText } from './stamp';
-import { addMade, addTidy, cleanupList, emptyRec, emptyState, markGone, mergeStates, parse, patchPhoto, patchSettings, readState } from './state';
+import { addMade, addTidy, cleanupAll, cleanupList, emptyRec, emptyState, markGone, mergeStates, parse, patchPhoto, patchSettings, readState } from './state';
 import { applyTrack, trackJobs, type TrackResult } from './tracking';
 import type { CropRec, Look, Marks, PhotoInfo, PhotoRec, Place, Profile, Pt, Rect, Session, Settings, Size, State } from './types';
 
@@ -20,7 +20,10 @@ const LOCAL_KEY = 'frame.local';
 export const OLD_ALBUM = 'Old crops';
 
 export type Notice = { id: number; text: string; undo?: () => void };
-type Local = { session: string | null; looks: Record<string, Profile> };
+/** The photos you're working through in Crop: picked, an album, or one shoot. */
+export type Work = { title: string; keys: string[]; index: number };
+export type AlbumInfo = { id: string; name: string; count: number; cover: string | null };
+type Local = { session: string | null; looks: Record<string, Profile>; work?: Work | null; extra?: PhotoInfo[] };
 
 type Ctx = {
   ready: boolean;
@@ -56,6 +59,21 @@ type Ctx = {
   setSettings: (patch: Partial<Settings>) => void;
   renameSize: (size: Size, name: string) => void;
   lookFor: (p: PhotoInfo) => Promise<Look | null>;
+  /** What you're working through in Crop, and its photos in order. */
+  work: Work | null;
+  workPhotos: PhotoInfo[];
+  /** Opens photos to work through. Resolves false if there was nothing to open. */
+  openWork: (title: string, list: PhotoInfo[], startKey?: string) => boolean;
+  setWorkIndex: (n: number) => void;
+  /** The next photo in the set; says so when you reach the end. */
+  next: () => void;
+  closeWork: () => void;
+  /** Apple's photo picker. Resolves with the photos you picked (oldest first). */
+  pickPhotos: () => Promise<PhotoInfo[]>;
+  albums: () => Promise<AlbumInfo[]>;
+  albumPhotos: (album: AlbumInfo) => Promise<PhotoInfo[]>;
+  cleanupAllCount: number;
+  cleanupEverything: () => Promise<number>;
   /** A photo sent from the share button, to open. */
   opened: PhotoInfo | null;
   clearOpened: () => void;
@@ -140,7 +158,8 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
   const made = useMemo(() => new Set([...state.made, ...state.gone]), [state.made, state.gone]);
   const visible = useMemo(() => photos.filter((p) => !made.has(p.key)), [photos, made]);
   const sessions = useMemo(() => groupSessions(visible), [visible]);
-  const byKey = useMemo(() => new Map(photos.map((p) => [p.key, p])), [photos]);
+  const extra = local.extra;
+  const byKey = useMemo(() => new Map([...(extra ?? []), ...photos].map((p) => [p.key, p])), [photos, extra]);
   const session = useMemo(() => sessions.find((s) => s.id === local.session) ?? sessions[0] ?? null, [sessions, local.session]);
 
   const refresh = useCallback(async () => {
@@ -490,6 +509,67 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
     [ids, setState, say, refresh],
   );
 
+  const cleanupAllCount = useMemo(() => cleanupAll(state, [...byKey.keys()]).length, [state, byKey]);
+
+  const cleanupEverything = useCallback(async () => {
+    if (!Native) return 0;
+    const keys = cleanupAll(stateRef.current, [...photosRef.current.map((p) => p.key), ...(localRef.current.extra ?? []).map((p) => p.key)]);
+    if (!keys.length) return 0;
+    const local = await ids(keys);
+    // iOS shows its own "Allow Frame to delete…?" here.
+    const ok = local.length ? await Native.deletePhotos(local).catch(() => false) : true;
+    if (!ok) return 0;
+    setState((st) => markGone(st, keys));
+    haptic.thud();
+    say(`Moved ${keys.length} to Recently Deleted. You can get them back for 30 days.`);
+    refresh();
+    return keys.length;
+  }, [ids, setState, say, refresh]);
+
+  // ---------------- Working through photos in Crop ----------------
+
+  const toInfo = (raw: { id: string; key: string; t: number; w: number; h: number; lat?: number | null; lon?: number | null }): PhotoInfo => ({ ...raw, lat: raw.lat ?? null, lon: raw.lon ?? null });
+
+  const openWork = useCallback(
+    (title: string, list: PhotoInfo[], startKey?: string) => {
+      if (!list.length) return false;
+      const known = new Set(photosRef.current.map((p) => p.key));
+      const more = list.filter((p) => !known.has(p.key));
+      const at = startKey ? Math.max(0, list.findIndex((p) => p.key === startKey)) : 0;
+      setLocal((l) => ({ ...l, work: { title, keys: list.map((p) => p.key), index: at }, extra: more.length ? more : [] }));
+      return true;
+    },
+    [setLocal],
+  );
+
+  const work = local.work ?? null;
+  const workPhotos = useMemo(() => (work ? work.keys.map((k) => byKey.get(k)).filter((p): p is PhotoInfo => !!p && !made.has(p.key)) : []), [work, byKey, made]);
+
+  const setWorkIndex = useCallback((n: number) => setLocal((l) => (l.work ? { ...l, work: { ...l.work, index: n } } : l)), [setLocal]);
+
+  const next = useCallback(() => {
+    const w = localRef.current.work;
+    if (!w) return;
+    if (w.index >= w.keys.length - 1) return say('That was the last one.');
+    setLocal((l) => (l.work ? { ...l, work: { ...l.work, index: l.work.index + 1 } } : l));
+  }, [setLocal, say]);
+
+  const closeWork = useCallback(() => setLocal((l) => ({ ...l, work: null })), [setLocal]);
+
+  const pickPhotos = useCallback(async () => {
+    if (!Native) return [];
+    const raw = await Native.pickPhotos().catch(() => []);
+    return raw.map(toInfo).sort((a, b) => a.t - b.t);
+  }, []);
+
+  const albums = useCallback(async (): Promise<AlbumInfo[]> => (Native ? (await Native.albums().catch(() => [])).map((a) => ({ ...a, cover: a.cover ?? null })) : []), []);
+
+  const albumPhotos = useCallback(async (a: AlbumInfo) => {
+    if (!Native) return [];
+    const raw = await Native.albumPhotos(a.id).catch(() => []);
+    return raw.map(toInfo);
+  }, []);
+
   // ---------------- Settings ----------------
 
   const setSettings = useCallback((patch: Partial<Settings>) => setState((s) => patchSettings(s, patch, Date.now())), [setState]);
@@ -534,6 +614,17 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
     setSettings,
     renameSize,
     lookFor,
+    work,
+    workPhotos,
+    openWork,
+    setWorkIndex,
+    next,
+    closeWork,
+    pickPhotos,
+    albums,
+    albumPhotos,
+    cleanupAllCount,
+    cleanupEverything,
     opened,
     clearOpened: () => setOpened(null),
     cloud,
