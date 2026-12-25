@@ -14,7 +14,7 @@ import Photo from '../components/Photo';
 import { TopBar } from '../components/ui';
 import { useFrame } from '../frame';
 import * as haptic from '../haptics';
-import { derivedRect, fullRect, madeFrom, offTarget, outputSize, pickable, placeOnCar, startRect, zoomFactor } from '../sizes';
+import { carMiddle, derivedRect, fullRect, madeFrom, offTarget, outputSize, pickable, placeOnCar, startRect, TARGET, zoomFactor } from '../sizes';
 import { spotOf, stampPx, stampText } from '../stamp';
 import { ACCENT, C } from '../theme';
 import type { Marks, PhotoInfo, Place, Pt, Rect, Size, View as ViewKind } from '../types';
@@ -59,6 +59,8 @@ export default function CropScreen({ go }: { go: Go }) {
   const [view, setView] = useState<ViewKind>(lastView);
   // Draw a loading screen first: a big album takes a moment to lay out, and this shows it's coming.
   const [shown, setShown] = useState(false);
+  // How far the car is from its spot while you're dragging (the feedback updates as you slide).
+  const [live, setLive] = useState<number | null>(null);
   useEffect(() => {
     const t = setTimeout(() => setShown(true), 60);
     return () => clearTimeout(t);
@@ -70,6 +72,7 @@ export default function CropScreen({ go }: { go: Go }) {
     setRects({});
     setStamps({});
     setMarking(null);
+    setLive(null);
     // Stay on the size you were using (say iPad) instead of jumping back to the first one.
     const kept = sizes.find((s) => s.id === f.lastSize);
     setSid(kept?.id ?? sizes.find((s) => !rec.crops[s.id] && !rec.skip.includes(s.id))?.id ?? sizes[0]?.id);
@@ -107,10 +110,14 @@ export default function CropScreen({ go }: { go: Go }) {
   const saved = rec.crops[size.id];
   const rect = rects[size.id] ?? saved?.rect ?? startRect(p, size, marks);
   const stampAt = size.id in stamps ? stamps[size.id] : saved?.stampAt ?? null;
-  const setRect = (r: Rect) => setRects((x) => ({ ...x, [size.id]: r }));
+  const setRect = (r: Rect) => {
+    setLive(null);
+    setRects((x) => ({ ...x, [size.id]: r }));
+  };
   const [ow, oh] = outputSize(size, p, rect);
   const zoom = zoomFactor(size, p, rect);
-  const off = offTarget(rect, marks);
+  const settled = offTarget(rect, marks);
+  const off: Pt | null = settled ? [live ?? settled[0], settled[1]] : null;
   const derived = madeFrom(f.settings.sizes, size.id);
   const flags = assess(marks, f.settings);
   const tracking = Object.values(f.tracking).some(Boolean);
@@ -211,7 +218,10 @@ export default function CropScreen({ go }: { go: Go }) {
   const status = marking ? (
     <View style={[st.card, { backgroundColor: C.tealDeep, flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
       <Ionicons name="finger-print-outline" size={20} color={ACCENT} />
-      <Text style={{ color: C.text, fontSize: 15, flex: 1 }}>{tip}</Text>
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={{ color: C.text, fontSize: 15 }}>{tip}</Text>
+        <Text style={{ color: C.sub, fontSize: 12 }}>Pinch with two fingers to zoom in</Text>
+      </View>
       <Pressable accessibilityRole="button" onPress={() => setMarking(null)} hitSlop={8}>
         <Text style={{ color: ACCENT, fontSize: 15, fontWeight: '700' }}>Cancel</Text>
       </Pressable>
@@ -226,8 +236,8 @@ export default function CropScreen({ go }: { go: Go }) {
     <View style={{ gap: 12 }}>
       {off ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: Math.abs(off[0]) < 0.004 && Math.abs(off[1]) < 0.004 ? C.green : C.orange }} />
-          <Text style={{ color: C.sub, fontSize: 12 }}>{offText(off)}</Text>
+          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: onSpot(off) ? C.green : C.orange }} />
+          <Text style={{ color: onSpot(off) ? C.green : C.text, fontSize: 14, fontWeight: '600' }}>{offText(off, marks?.place ?? 'center')}</Text>
         </View>
       ) : null}
       {marks?.car ? (
@@ -279,6 +289,7 @@ export default function CropScreen({ go }: { go: Go }) {
       photo={{ id: p.id, w: p.w, h: p.h }}
       size={size}
       hideLock={f.hideLock}
+      onLive={setLive}
       rect={rect}
       onRect={setRect}
       areaW={stageW}
@@ -517,11 +528,19 @@ function Big({ label, icon, fg, bg, onPress, strong, grow = 1 }: { label: string
   );
 }
 
-function offText(off: Pt) {
+/** The car within this much (of the crop's width) of its spot snaps onto it. */
+const SNAP = 0.01;
+
+const onSpot = (off: Pt) => Math.abs(off[0]) < 0.0005 && Math.abs(off[1]) < 0.004;
+
+/** "Car 0.7% left of the middle" while you slide; "Car centered" once it's on. */
+function offText(off: Pt, place: Place) {
+  const where = place === 'center' ? 'the middle' : 'the thirds line';
   const parts: string[] = [];
-  if (Math.abs(off[0]) >= 0.004) parts.push(`${(Math.abs(off[0]) * 100).toFixed(1)}% ${off[0] < 0 ? 'left' : 'right'}`);
+  if (Math.abs(off[0]) >= 0.0005) parts.push(`${(Math.abs(off[0]) * 100).toFixed(1)}% ${off[0] < 0 ? 'left' : 'right'} of ${where}`);
   if (Math.abs(off[1]) >= 0.004) parts.push(`${(Math.abs(off[1]) * 100).toFixed(1)}% ${off[1] < 0 ? 'high' : 'low'}`);
-  return parts.length ? `Car ${parts.join(', ')} of its spot` : 'Car on its spot';
+  if (parts.length) return `Car ${parts.join(', ')}`;
+  return place === 'center' ? 'Car centered' : 'Car on its corner spot';
 }
 
 function Toggle({ on, label, onPress, danger }: { on: boolean; label: string; onPress: () => void; danger?: boolean }) {
@@ -548,6 +567,7 @@ function Stage({
   photo,
   size,
   hideLock,
+  onLive,
   rect,
   onRect,
   areaW,
@@ -562,6 +582,8 @@ function Stage({
   photo: { id: string; w: number; h: number };
   size: Size;
   hideLock: boolean;
+  /** While you drag: how far the car is from its spot (0–1 of the crop, minus is left). */
+  onLive?: (dx: number) => void;
   rect: Rect;
   onRect: (r: Rect) => void;
   areaW: number;
@@ -611,6 +633,35 @@ function Stage({
   };
   const marking = !!onTap;
   const tapAt = (px: number, py: number) => onTap?.([Math.min(1, Math.max(0, px)), Math.min(1, Math.max(0, py))]);
+
+  // The car's spot: its middle dot snaps onto the target line when you slide it close (within 1%),
+  // and stays there while you slide up and down. Pull further sideways to break free.
+  const car = carMiddle(marks);
+  const cx0 = car ? car[0] : -1;
+  const tx = marks?.car ? TARGET[marks.place][0] : 0.5;
+  const hasCar = !!car;
+  const snapped = useSharedValue(0);
+  const lastLive = useSharedValue(-999);
+  const tick = () => haptic.tick();
+  const live = (dx: number) => onLive?.(dx);
+  const snapX = () => {
+    'worklet';
+    if (!hasCar) return;
+    const dx = (cx0 - x.value) / w.value - tx;
+    const near = Math.abs(dx) < SNAP;
+    if (near) x.value = cx0 - tx * w.value;
+    if (near && !snapped.value) scheduleOnRN(tick);
+    snapped.value = near ? 1 : 0;
+  };
+  const report = () => {
+    'worklet';
+    if (!hasCar) return;
+    const dx = Math.round(((cx0 - x.value) / w.value - tx) * 1000) / 1000;
+    if (dx !== lastLive.value) {
+      lastLive.value = dx;
+      scheduleOnRN(live, dx);
+    }
+  };
   const tap = Gesture.Tap()
     .enabled(marking)
     .maxDuration(400)
@@ -630,11 +681,27 @@ function Stage({
       const hh = (w.value * pw) / (ratio * ph);
       x.value = sx.value - (e.translationX * w.value) / fw;
       y.value = sy.value - (e.translationY * hh) / fh;
+      snapX();
+      keep();
+      report();
+    })
+    .onEnd(() => scheduleOnRN(commit));
+  // While marking: two fingers move the photo, so you can zoom in close before tapping.
+  const pan2 = Gesture.Pan()
+    .enabled(marking)
+    .minPointers(2)
+    .onBegin(() => {
+      sx.value = x.value;
+      sy.value = y.value;
+    })
+    .onUpdate((e) => {
+      const hh = (w.value * pw) / (ratio * ph);
+      x.value = sx.value - (e.translationX * w.value) / fw;
+      y.value = sy.value - (e.translationY * hh) / fh;
       keep();
     })
     .onEnd(() => scheduleOnRN(commit));
   const pinch = Gesture.Pinch()
-    .enabled(!marking)
     .onBegin(() => {
       sw.value = w.value;
       sx.value = x.value + w.value / 2;
@@ -643,9 +710,11 @@ function Stage({
     .onUpdate((e) => {
       const nw = Math.min(full[2], Math.max(full[2] / 6, sw.value / e.scale));
       w.value = nw;
-      x.value = sx.value - nw / 2;
+      // Snapped on its spot: zoom around the car so it stays there.
+      x.value = snapped.value && !marking && hasCar ? cx0 - tx * nw : sx.value - nw / 2;
       y.value = sy.value - (nw * pw) / (ratio * ph) / 2;
       keep();
+      report();
     })
     .onEnd(() => scheduleOnRN(commit));
 
@@ -660,7 +729,7 @@ function Stage({
   const target = marks?.car ? marks.place : null;
   return (
     <View style={{ width: areaW, height: areaH, overflow: 'hidden', alignSelf: 'center' }}>
-      <GestureDetector gesture={Gesture.Exclusive(tap, Gesture.Simultaneous(pan, pinch))}>
+      <GestureDetector gesture={Gesture.Race(Gesture.Simultaneous(pan, pan2, pinch), tap)}>
         <View style={StyleSheet.absoluteFill}>
           <Animated.View style={[{ position: 'absolute', left: fx, top: fy, width: cw, height: ch, transformOrigin: 'left top' }, photoStyle]}>
             <Photo assetId={photo.id} maxPx={3200} style={{ width: cw, height: ch }} />
