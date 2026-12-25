@@ -357,3 +357,23 @@ test('state: clean up everything takes rejects from any shoot plus every old cro
   s = markGone(s, ['r1', 'p1']);
   assert.deepEqual(cleanupAll(s, ['r1', 'r2']).sort(), ['old-1', 'old-2', 'r2']);
 });
+
+test('look: the app starts with the same numbers the Swift side has built in', async () => {
+  const { LOOK_TUNE } = await import('../src/look.ts');
+  const { readFileSync } = await import('node:fs');
+  const swift = readFileSync(new URL('../modules/frame-photos/ios/Look.swift', import.meta.url), 'utf8');
+  for (const [name, p] of Object.entries(LOOK_TUNE.profiles)) {
+    const line = swift.split('\n').find((l) => l.includes(`"${name}": P(`)) ?? '';
+    for (const [k, v] of Object.entries(p)) {
+      const m = line.match(new RegExp(`${k}: ([0-9.]+)`));
+      assert.ok(m, `${name}.${k} in Look.swift`);
+      assert.equal(Number(m[1]), v, `${name}.${k}`);
+    }
+  }
+  for (const [k, v] of Object.entries(LOOK_TUNE)) {
+    if (k === 'profiles') continue;
+    const m = swift.match(new RegExp(`n\\("${k}", ([0-9.]+)\\)`));
+    assert.ok(m, `${k} in Look.swift`);
+    assert.equal(Number(m[1]), v, k);
+  }
+});

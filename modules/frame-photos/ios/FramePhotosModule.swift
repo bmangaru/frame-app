@@ -95,6 +95,11 @@ public class FramePhotosModule: Module {
       return try Render.run(json)
     }
 
+    /// The Frame look's numbers from the app (src/look.ts), so color tweaks can ship as quick updates.
+    Function("setLook") { (json: String) -> Void in
+      FrameLook.set(json)
+    }
+
     AsyncFunction("lookPreview") { (id: String, profile: String, strength: Double, maxPx: Double) -> String in
       return Render.lookPreview(id: id, profile: profile, strength: strength, maxPx: CGFloat(maxPx))
     }

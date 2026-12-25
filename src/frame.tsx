@@ -3,6 +3,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { AppState } from 'react-native';
 import Native, { type Access } from '../modules/frame-photos';
 import { rejectReason } from './checks';
+import { LOOK_TUNE } from './look';
 import * as haptic from './haptics';
 import { cropCaption, cropKeywords, fileSuffix, proofCaption, proofKeywords, proofSuffix } from './meta';
 import { proofShapes } from './proof';
@@ -233,6 +234,10 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
         localRef.current = { ...localRef.current, ...(l as Local) };
         setLocalRaw(localRef.current);
       }
+      // The grade's numbers, so the Swift side uses the latest ones (they change with quick updates).
+      try {
+        Native?.setLook?.(JSON.stringify(LOOK_TUNE));
+      } catch {}
       setReady(true);
       await pushCloud();
       await refresh();

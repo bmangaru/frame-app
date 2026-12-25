@@ -30,6 +30,8 @@ export type NativeFrame = {
   renameSize(old: string, name: string): Promise<void>;
   deletePhotos(ids: string[]): Promise<boolean>;
   render(json: string): Promise<Saved>;
+  /** The Frame look's numbers (src/look.ts). Missing on builds before 1.0.2. */
+  setLook?(json: string): void;
   lookPreview(id: string, profile: string, strength: number, maxPx: number): Promise<string>;
   autoLook(id: string, key: string): Promise<Profile>;
   track(json: string): Promise<RawTrack[]>;
@@ -68,6 +70,7 @@ function demoModule(): NativeFrame {
       n++;
       return { id: `made-${n}`, key: `cloud-made-${n}`, file: job.driveFolder ? `IMG_${1478 + n}${job.suffix}.jpg` : '', look: job.look ? { profile: job.lookAuto ? 'clear' : job.look.profile, strength: job.look.strength } : undefined };
     },
+    setLook: () => {},
     lookPreview: async () => '',
     autoLook: async (id) => (DEMO_SCENES[id]?.sky === '#E8A86A' ? 'sunset' : DEMO_SCENES[id]?.sky === '#B9C3CC' ? 'haze' : 'clear'),
     // Pretend tracking: finds the boat where the pretend photo drew it.
