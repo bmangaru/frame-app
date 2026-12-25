@@ -21,9 +21,9 @@ export const OLD_ALBUM = 'Old crops';
 
 export type Notice = { id: number; text: string; undo?: () => void };
 /** The photos you're working through in Crop: picked, an album, or one shoot. */
-export type Work = { title: string; keys: string[]; index: number };
+export type Work = { title: string; keys: string[]; index: number; id?: string | null };
 export type AlbumInfo = { id: string; name: string; count: number; cover: string | null };
-type Local = { session: string | null; looks: Record<string, Profile>; work?: Work | null; extra?: PhotoInfo[]; size?: string | null };
+type Local = { session: string | null; looks: Record<string, Profile>; work?: Work | null; extra?: PhotoInfo[]; size?: string | null; hideLock?: boolean; only?: boolean; places?: Record<string, string> };
 
 type Ctx = {
   ready: boolean;
@@ -62,8 +62,17 @@ type Ctx = {
   /** What you're working through in Crop, and its photos in order. */
   work: Work | null;
   workPhotos: PhotoInfo[];
-  /** Opens photos to work through. Resolves false if there was nothing to open. */
-  openWork: (title: string, list: PhotoInfo[], startKey?: string) => boolean;
+  /**
+   * Opens photos to work through. Resolves false if there was nothing to open. With an id (an album's),
+   * it picks up at the photo you were on last time.
+   */
+  openWork: (title: string, list: PhotoInfo[], startKey?: string, id?: string) => boolean;
+  /** Crop: the lock screen overlay hidden (just the photo, frame and thirds). */
+  hideLock: boolean;
+  setHideLock: (on: boolean) => void;
+  /** Crop on iPad: a Desktop-only crop instead of iPad + Desktop. */
+  desktopOnly: boolean;
+  setDesktopOnly: (on: boolean) => void;
   setWorkIndex: (n: number) => void;
   /** The crop size you last picked in Crop. The next photo opens on it too. */
   lastSize: string | null;
@@ -334,7 +343,6 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
       }
       setState((s) => patchPhoto(s, p.key, { verdict: 'memory' }, Date.now()));
       haptic.success();
-      say('Added to Memories', () => keep(p));
     },
     [keep, setState, say],
   );
@@ -364,7 +372,6 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
         );
         setState((s) => addMade(patchPhoto(s, p.key, { verdict: 'reject', reason, proof: saved.key }, Date.now()), [saved.key]));
         haptic.thud();
-        say('Rejected, with a proof copy', () => keep(p));
       } catch (e) {
         say(`Couldn't reject it: ${e instanceof Error ? e.message : 'something went wrong'}`);
       } finally {
@@ -449,7 +456,6 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
           });
         }
         haptic.success();
-        say(plan.length > 1 ? `Saved ${plan.map((x) => x.size.name).join(' and ')}` : `Saved ${size.name}`);
       } catch (e) {
         say(`Couldn't save the crop: ${e instanceof Error ? e.message : 'something went wrong'}`);
       } finally {
@@ -534,12 +540,14 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
   const toInfo = (raw: { id: string; key: string; t: number; w: number; h: number; lat?: number | null; lon?: number | null }): PhotoInfo => ({ ...raw, lat: raw.lat ?? null, lon: raw.lon ?? null });
 
   const openWork = useCallback(
-    (title: string, list: PhotoInfo[], startKey?: string) => {
+    (title: string, list: PhotoInfo[], startKey?: string, id?: string) => {
       if (!list.length) return false;
       const known = new Set(photosRef.current.map((p) => p.key));
       const more = list.filter((p) => !known.has(p.key));
-      const at = startKey ? Math.max(0, list.findIndex((p) => p.key === startKey)) : 0;
-      setLocal((l) => ({ ...l, work: { title, keys: list.map((p) => p.key), index: at }, extra: more.length ? more : [] }));
+      // An album you've opened before picks up at the photo you were on.
+      const want = startKey ?? (id ? localRef.current.places?.[id] : undefined);
+      const at = want ? Math.max(0, list.findIndex((p) => p.key === want)) : 0;
+      setLocal((l) => ({ ...l, work: { title, keys: list.map((p) => p.key), index: at, id: id ?? null }, extra: more.length ? more : [] }));
       return true;
     },
     [setLocal],
@@ -548,13 +556,21 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
   const work = local.work ?? null;
   const workPhotos = useMemo(() => (work ? work.keys.map((k) => byKey.get(k)).filter((p): p is PhotoInfo => !!p && !made.has(p.key)) : []), [work, byKey, made]);
 
-  const setWorkIndex = useCallback((n: number) => setLocal((l) => (l.work ? { ...l, work: { ...l.work, index: n } } : l)), [setLocal]);
+  /** Moves to photo n, and remembers it for this album (so Open all picks up here next time). */
+  const moveTo = (l: Local, n: number): Local => {
+    if (!l.work) return l;
+    const index = Math.max(0, Math.min(n, l.work.keys.length - 1));
+    const key = l.work.keys[index];
+    const places = l.work.id && key ? { ...(l.places ?? {}), [l.work.id]: key } : l.places;
+    return { ...l, work: { ...l.work, index }, places };
+  };
+  const setWorkIndex = useCallback((n: number) => setLocal((l) => moveTo(l, n)), [setLocal]);
 
   const next = useCallback(() => {
     const w = localRef.current.work;
     if (!w) return;
     if (w.index >= w.keys.length - 1) return say('That was the last one.');
-    setLocal((l) => (l.work ? { ...l, work: { ...l.work, index: l.work.index + 1 } } : l));
+    setLocal((l) => (l.work ? moveTo(l, l.work.index + 1) : l));
   }, [setLocal, say]);
 
   const closeWork = useCallback(() => setLocal((l) => ({ ...l, work: null })), [setLocal]);
@@ -621,6 +637,10 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
     workPhotos,
     openWork,
     setWorkIndex,
+    hideLock: !!local.hideLock,
+    setHideLock: (on) => setLocal((l) => ({ ...l, hideLock: on })),
+    desktopOnly: !!local.only,
+    setDesktopOnly: (on) => setLocal((l) => ({ ...l, only: on })),
     lastSize: local.size ?? null,
     setLastSize: (id) => setLocal((l) => (l.size === id ? l : { ...l, size: id })),
     next,

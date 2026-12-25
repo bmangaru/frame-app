@@ -83,7 +83,11 @@ export default function CropScreen({ go }: { go: Go }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p?.key, look]);
 
-  const size = sizes.find((s) => s.id === sid) ?? sizes[0];
+  // The size chip you picked, and what you're actually cropping: with "Desktop only" on iPad, that's Desktop.
+  const chip = sizes.find((s) => s.id === sid) ?? sizes[0];
+  const kids = chip ? madeFrom(f.settings.sizes, chip.id) : [];
+  const only = f.desktopOnly && kids.length > 0;
+  const size = only ? kids[0] : chip;
   if (!shown && p && f.work) {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
@@ -178,7 +182,9 @@ export default function CropScreen({ go }: { go: Go }) {
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 16 }}>
       {sizes.map((s) => {
         const done = !!rec.crops[s.id];
-        const on = s.id === size.id;
+        const on = s.id === chip.id;
+        // A Desktop-only crop shows on the iPad chip too.
+        const kidDone = !done && madeFrom(f.settings.sizes, s.id).some((d) => rec.crops[d.id]);
         return (
           <Pressable
             key={s.id}
@@ -194,7 +200,7 @@ export default function CropScreen({ go }: { go: Go }) {
           >
             <Text style={{ color: on ? C.bg : done ? C.green : C.faint, fontSize: 13, fontWeight: on ? '800' : '600' }}>
               {s.name}
-              {done ? ' ✓' : ''}
+              {done ? ' ✓' : kidDone ? ` · ${madeFrom(f.settings.sizes, s.id).find((d) => rec.crops[d.id])?.name} ✓` : ''}
             </Text>
           </Pressable>
         );
@@ -246,7 +252,13 @@ export default function CropScreen({ go }: { go: Go }) {
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         <Toggle on={look} label={look && lookName ? `Frame look · ${lookName}` : 'Frame look'} onPress={() => setLook((x) => !x)} />
         {stampAt ? <Toggle on={false} label="Put the date stamp back" onPress={() => setStamps((x) => ({ ...x, [size.id]: null }))} /> : null}
-        <Toggle on={rec.skip.includes(size.id)} label={rec.skip.includes(size.id) ? `Skipped for ${size.name}` : `Skip for ${size.name}`} danger onPress={() => f.skipSize(p, size, !rec.skip.includes(size.id))} />
+        {size.guide === 'vertical' || size.guide === 'ipad' ? <Toggle on={f.hideLock} label={f.hideLock ? 'Show lock screen' : 'Hide lock screen'} onPress={() => f.setHideLock(!f.hideLock)} /> : null}
+        {kids.length ? (
+          // On iPad: crop just for your PC (16:9), with no iPad copy.
+          <Toggle on={only} label={only ? `${kids[0].name} only ✓` : `${kids[0].name} only`} onPress={() => f.setDesktopOnly(!only)} />
+        ) : (
+          <Toggle on={rec.skip.includes(size.id)} label={rec.skip.includes(size.id) ? `Skipped for ${size.name}` : `Skip for ${size.name}`} danger onPress={() => f.skipSize(p, size, !rec.skip.includes(size.id))} />
+        )}
       </View>
       {zoom > 1.6 ? <Text style={{ color: C.orange, fontSize: 12 }}>Zoomed in {zoom.toFixed(1)}× here, so it may look a little soft.</Text> : null}
       <Text style={{ color: C.sub, fontSize: 12 }}>
@@ -266,6 +278,7 @@ export default function CropScreen({ go }: { go: Go }) {
       key={`${p.key}-${size.id}`}
       photo={{ id: p.id, w: p.w, h: p.h }}
       size={size}
+      hideLock={f.hideLock}
       rect={rect}
       onRect={setRect}
       areaW={stageW}
@@ -534,6 +547,7 @@ function Toggle({ on, label, onPress, danger }: { on: boolean; label: string; on
 function Stage({
   photo,
   size,
+  hideLock,
   rect,
   onRect,
   areaW,
@@ -547,6 +561,7 @@ function Stage({
 }: {
   photo: { id: string; w: number; h: number };
   size: Size;
+  hideLock: boolean;
   rect: Rect;
   onRect: (r: Rect) => void;
   areaW: number;
@@ -657,7 +672,7 @@ function Stage({
           <View pointerEvents="none" style={[st.dim, { left: 0, top: fy, width: fx, height: fh }]} />
           <View pointerEvents="none" style={[st.dim, { left: fx + fw, top: fy, width: areaW - fx - fw, height: fh }]} />
           <View pointerEvents="none" style={{ position: 'absolute', left: fx, top: fy, width: fw, height: fh, borderWidth: 2, borderColor: C.text }}>
-            <Guides size={size} w={fw - 4} h={fh - 4} />
+            <Guides size={size} w={fw - 4} h={fh - 4} lockscreen={!hideLock} />
             {target === 'center' ? <View style={{ position: 'absolute', left: (fw - 4) / 2, top: 0, bottom: 0, width: 1, backgroundColor: C.orange, opacity: 0.8 }} /> : null}
             {target === 'left' || target === 'right' ? (
               <View style={{ position: 'absolute', left: (fw - 4) * (target === 'left' ? 1 / 3 : 2 / 3) - 14, top: (fh - 4) * (2 / 3) - 14, width: 28, height: 28, borderRadius: 14, borderWidth: 2, borderStyle: 'dashed', borderColor: C.orange }} />

@@ -27,7 +27,7 @@ export default function AlbumsPanel({ go }: { go: Go }) {
     setOpening(a);
     try {
       const photos = await f.albumPhotos(a);
-      if (f.openWork(a.name, photos)) go.page({ name: 'work' });
+      if (f.openWork(a.name, photos, undefined, `album:${a.id}`)) go.page({ name: 'work' });
       else f.say(`There are no photos in ${a.name}.`);
     } finally {
       setOpening(null);

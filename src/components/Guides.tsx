@@ -43,10 +43,11 @@ function lockDate(d = new Date()) {
   return `${day} ${mon} ${d.getDate()}`;
 }
 
-export default function Guides({ size, w, h, thirds = true }: { size: Size; w: number; h: number; thirds?: boolean }) {
+export default function Guides({ size, w, h, thirds = true, lockscreen = true }: { size: Size; w: number; h: number; thirds?: boolean; lockscreen?: boolean }) {
   const a = 0.55;
   const white = `rgba(255,255,255,${a})`;
-  const lay = size.guide === 'vertical' ? LAYOUT.vertical : size.guide === 'ipad' ? LAYOUT.ipad : null;
+  // Hidden on request: just the photo, the frame and the thirds.
+  const lay = !lockscreen ? null : size.guide === 'vertical' ? LAYOUT.vertical : size.guide === 'ipad' ? LAYOUT.ipad : null;
   return (
     <View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, width: w, height: h }}>
       <Svg width={w} height={h} style={{ position: 'absolute', left: 0, top: 0 }}>
