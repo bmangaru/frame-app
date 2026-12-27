@@ -10,9 +10,10 @@ import { proofShapes } from './proof';
 import { groupSessions } from './sessions';
 import { derivedRect, madeFrom, outputSize } from './sizes';
 import { draggedSpot, spotOf, stampPx, stampText } from './stamp';
-import { addMade, addTidy, cleanupAll, cleanupList, emptyRec, emptyState, markGone, mergeStates, parse, patchPhoto, patchSettings, readState } from './state';
+import { addMade, addTidy, cleanupAll, cleanupList, emptyRec, emptyState, markGone, mergeStates, parse, patchPhoto, patchProgress, patchSettings, readState } from './state';
 import { applyTrack, trackJobs, type TrackResult } from './tracking';
 import type { CropRec, Look, Marks, PhotoInfo, PhotoRec, Place, Profile, Pt, Rect, Session, Settings, Size, State } from './types';
+import type { WorkSet } from './types';
 
 const STATE_KEY = 'frame.state';
 const PHOTOS_KEY = 'frame.photos';
@@ -25,9 +26,20 @@ export const STAMP_SHADOW = 0.65;
 
 export type Notice = { id: number; text: string; undo?: () => void };
 /** The photos you're working through in Crop: picked, an album, or one shoot. */
-export type Work = { title: string; keys: string[]; index: number; id?: string | null };
+export type Work = WorkSet;
 export type AlbumInfo = { id: string; name: string; count: number; cover: string | null };
-type Local = { session: string | null; looks: Record<string, Profile>; work?: Work | null; extra?: PhotoInfo[]; size?: string | null; hideLock?: boolean; only?: boolean; places?: Record<string, string> };
+type Local = {
+  session: string | null;
+  looks: Record<string, Profile>;
+  work?: Work | null;
+  extra?: PhotoInfo[];
+  size?: string | null;
+  hideLock?: boolean;
+  only?: boolean;
+  places?: Record<string, string>;
+  progressAt?: number;
+  onlyMissing?: boolean;
+};
 
 type Ctx = {
   ready: boolean;
@@ -82,7 +94,13 @@ type Ctx = {
   lastSize: string | null;
   setLastSize: (id: string) => void;
   /** The next photo in the set; says so when you reach the end. */
-  next: () => void;
+  /** The next photo. With a size and "Only missing" on, the next one that still needs that size. */
+  next: (sizeId?: string) => void;
+  /** Next skips photos that already have the size (or were skipped, rejected or kept as a Memory). */
+  onlyMissing: boolean;
+  setOnlyMissing: (on: boolean) => void;
+  /** Whether a photo still needs a crop for this size. */
+  needs: (key: string, sizeId: string) => boolean;
   closeWork: () => void;
   /** Apple's photo picker. Resolves with the photos you picked (oldest first). */
   pickPhotos: () => Promise<PhotoInfo[]>;
@@ -172,10 +190,14 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
   // ---------------- Your photos ----------------
 
   const made = useMemo(() => new Set([...state.made, ...state.gone]), [state.made, state.gone]);
+  const madeRef = useRef(made);
+  madeRef.current = made;
   const visible = useMemo(() => photos.filter((p) => !made.has(p.key)), [photos, made]);
   const sessions = useMemo(() => groupSessions(visible), [visible]);
   const extra = local.extra;
   const byKey = useMemo(() => new Map([...(extra ?? []), ...photos].map((p) => [p.key, p])), [photos, extra]);
+  const byKeyRef = useRef(byKey);
+  byKeyRef.current = byKey;
   const session = useMemo(() => sessions.find((s) => s.id === local.session) ?? sessions[0] ?? null, [sessions, local.session]);
 
   const refresh = useCallback(async () => {
@@ -271,9 +293,7 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
       try {
         for (const job of jobs) {
           const raw = await Native.track(JSON.stringify({ ids: job.ids, car: job.car, boat: job.boat }));
-          const results: (TrackResult | null)[] = raw.map((r) =>
-            r && (r.car || r.boat) ? { car: (r.car as Rect) ?? null, boat: (r.boat as Rect) ?? null, carSure: r.carSure ?? 0, boatSure: r.boatSure ?? 0 } : null,
-          );
+          const results: (TrackResult | null)[] = raw.map((r) => (r && (r.car || r.boat) ? { car: (r.car as Rect) ?? null, boat: (r.boat as Rect) ?? null, carSure: r.carSure ?? 0, boatSure: r.boatSure ?? 0 } : null));
           const found = applyTrack(job, results, stateRef.current.photos);
           const now = Date.now();
           setState((st) => Object.entries(found).reduce((acc, [k, m]) => (acc.photos[k]?.marks?.by === 'hand' ? acc : patchPhoto(acc, k, { marks: m }, now)), st));
@@ -508,12 +528,24 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
 
   // ---------------- Clean up ----------------
 
-  const cleanupCount = useCallback((s: Session) => cleanupList(state, s.id, s.photos.map((p) => p.key)).length, [state]);
+  const cleanupCount = useCallback(
+    (s: Session) =>
+      cleanupList(
+        state,
+        s.id,
+        s.photos.map((p) => p.key),
+      ).length,
+    [state],
+  );
 
   const cleanup = useCallback(
     async (s: Session) => {
       if (!Native) return 0;
-      const keys = cleanupList(stateRef.current, s.id, s.photos.map((p) => p.key));
+      const keys = cleanupList(
+        stateRef.current,
+        s.id,
+        s.photos.map((p) => p.key),
+      );
       if (!keys.length) return 0;
       const local = await ids(keys);
       // iOS shows its own "Allow Frame to delete…?" here.
@@ -556,12 +588,40 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
       const more = list.filter((p) => !known.has(p.key));
       // An album you've opened before picks up at the photo you were on.
       const want = startKey ?? (id ? localRef.current.places?.[id] : undefined);
-      const at = want ? Math.max(0, list.findIndex((p) => p.key === want)) : 0;
+      const at = want
+        ? Math.max(
+            0,
+            list.findIndex((p) => p.key === want),
+          )
+        : 0;
       setLocal((l) => ({ ...l, work: { title, keys: list.map((p) => p.key), index: at, id: id ?? null }, extra: more.length ? more : [] }));
       return true;
     },
     [setLocal],
   );
+
+  // Your place in Crop follows you between iPhone and iPad (through the shared iCloud file).
+  // Theirs is newer: pick it up here.
+  useEffect(() => {
+    const pr = state.progress;
+    if (!pr || pr.savedAt <= (localRef.current.progressAt ?? 0)) return;
+    setLocal((l) => ({ ...l, work: pr.work, places: pr.places, progressAt: pr.savedAt }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.progress]);
+  // Mine changed: share it (a moment later, so flicking through photos doesn't save on every tap).
+  useEffect(() => {
+    const pr = stateRef.current.progress;
+    const mine = JSON.stringify({ w: local.work ?? null, p: local.places ?? {} });
+    if (pr && mine === JSON.stringify({ w: pr.work, p: pr.places })) return;
+    if (pr && pr.savedAt > (local.progressAt ?? 0)) return;
+    const t = setTimeout(() => {
+      const now = Date.now();
+      setState((s) => patchProgress(s, localRef.current.work ?? null, localRef.current.places ?? {}, now));
+      setLocal((l) => ({ ...l, progressAt: Math.max(now, l.progressAt ?? 0) }));
+    }, 800);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [local.work, local.places]);
 
   const work = local.work ?? null;
   const workPhotos = useMemo(() => (work ? work.keys.map((k) => byKey.get(k)).filter((p): p is PhotoInfo => !!p && !made.has(p.key)) : []), [work, byKey, made]);
@@ -576,12 +636,28 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
   };
   const setWorkIndex = useCallback((n: number) => setLocal((l) => moveTo(l, n)), [setLocal]);
 
-  const next = useCallback(() => {
-    const w = localRef.current.work;
-    if (!w) return;
-    if (w.index >= w.keys.length - 1) return say('That was the last one.');
-    setLocal((l) => (l.work ? moveTo(l, l.work.index + 1) : l));
-  }, [setLocal, say]);
+  const needs = useCallback((key: string, sizeId: string) => {
+    const r = stateRef.current.photos[key];
+    return !r || (!r.crops?.[sizeId] && !r.skip?.includes(sizeId) && !r.verdict);
+  }, []);
+
+  const next = useCallback(
+    (sizeId?: string) => {
+      const w = localRef.current.work;
+      if (!w) return;
+      if (sizeId && localRef.current.onlyMissing !== false) {
+        const made = madeRef.current;
+        for (let j = w.index + 1; j < w.keys.length; j++) {
+          const k = w.keys[j];
+          if (!made.has(k) && byKeyRef.current.has(k) && needs(k, sizeId)) return setLocal((l) => moveTo(l, j));
+        }
+        return say('No more photos after this one need this size.');
+      }
+      if (w.index >= w.keys.length - 1) return say('That was the last one.');
+      setLocal((l) => (l.work ? moveTo(l, l.work.index + 1) : l));
+    },
+    [setLocal, say, needs],
+  );
 
   const closeWork = useCallback(() => setLocal((l) => ({ ...l, work: null })), [setLocal]);
 
@@ -647,6 +723,9 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
     workPhotos,
     openWork,
     setWorkIndex,
+    onlyMissing: local.onlyMissing !== false,
+    setOnlyMissing: (on) => setLocal((l) => ({ ...l, onlyMissing: on })),
+    needs,
     hideLock: !!local.hideLock,
     setHideLock: (on) => setLocal((l) => ({ ...l, hideLock: on })),
     desktopOnly: !!local.only,

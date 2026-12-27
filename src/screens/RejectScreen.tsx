@@ -71,7 +71,7 @@ export default function RejectScreen({ photoKey, go }: { photoKey: string; go: G
             go.back();
             f.reject(p);
             // Crop moves on to the next photo, like Memory.
-            if (f.workPhotos.some((x) => x.key === p.key)) f.next();
+            if (f.workPhotos.some((x) => x.key === p.key)) f.next(f.lastSize ?? undefined);
           }}
           style={{ flex: 1, backgroundColor: C.red }}
         />

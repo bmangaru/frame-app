@@ -43,7 +43,8 @@ function lockDate(d = new Date()) {
   return `${day} ${mon} ${d.getDate()}`;
 }
 
-export default function Guides({ size, w, h, thirds = true, lockscreen = true }: { size: Size; w: number; h: number; thirds?: boolean; lockscreen?: boolean }) {
+/** real: draw it the way the device shows it (Preview): no dashed clock box, no "Home" label. */
+export default function Guides({ size, w, h, thirds = true, lockscreen = true, real = false }: { size: Size; w: number; h: number; thirds?: boolean; lockscreen?: boolean; real?: boolean }) {
   const a = 0.55;
   const white = `rgba(255,255,255,${a})`;
   // Hidden on request: just the photo, the frame and the thirds.
@@ -76,13 +77,17 @@ export default function Guides({ size, w, h, thirds = true, lockscreen = true }:
         {lay ? (
           <G>
             {/* The date and a sample clock, at the size and weight your iPhone and iPad draw them. */}
-            <SvgRect x={(w * (1 - lay.clock.w)) / 2} y={lay.clock.top * h} width={lay.clock.w * w} height={lay.clock.h * h} fill="rgba(255,255,255,0.066)" stroke="rgba(255,255,255,0.55)" strokeWidth={1} strokeDasharray="4 4" />
-            <SvgText x={w / 2} y={lay.date.y * h + (lay.date.size * h) / 2.8} fill="#fff" fillOpacity={0.55} fontSize={lay.date.size * h} fontWeight="600" textAnchor="middle">
+            {real ? null : (
+              <SvgRect x={(w * (1 - lay.clock.w)) / 2} y={lay.clock.top * h} width={lay.clock.w * w} height={lay.clock.h * h} fill="rgba(255,255,255,0.066)" stroke="rgba(255,255,255,0.55)" strokeWidth={1} strokeDasharray="4 4" />
+            )}
+            <SvgText x={w / 2} y={lay.date.y * h + (lay.date.size * h) / 2.8} fill="#fff" fillOpacity={real ? 0.95 : 0.55} fontSize={lay.date.size * h} fontWeight="600" textAnchor="middle">
               {lockDate()}
             </SvgText>
-            <SvgText x={w / 2} y={lay.home.y * h + (lay.home.size * h) / 2.8} fill="#fff" fillOpacity={0.55} fontSize={lay.home.size * h} fontWeight="500" textAnchor="middle">
-              Home
-            </SvgText>
+            {real ? null : (
+              <SvgText x={w / 2} y={lay.home.y * h + (lay.home.size * h) / 2.8} fill="#fff" fillOpacity={0.55} fontSize={lay.home.size * h} fontWeight="500" textAnchor="middle">
+                Home
+              </SvgText>
+            )}
             <SvgRect x={w * 0.86} y={lay.status.y * h - (lay.status.h * h) / 2} width={w * 0.08} height={lay.status.h * h} rx={(lay.status.h * h) / 2} fill={white} />
             {lay.circles.map(([x, y, r], i) => (
               <Circle key={i} cx={x * w} cy={y * h} r={r * w} fill="rgba(0,0,0,0.3)" stroke={white} strokeWidth={1.5} />

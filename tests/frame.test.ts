@@ -6,7 +6,7 @@ import { proofShapes } from '../src/proof.ts';
 import { groupSessions, sessionTitle } from '../src/sessions.ts';
 import { BUILT_IN, derivedRect, describeSize, fullRect, healSizes, moveSize, nameProblem, newSize, offTarget, outputSize, parseSize, pickable, placeOnCar, ratioText, rectAt, startRect, zoomFactor } from '../src/sizes.ts';
 import { findByStamp, spotOf, stampPx, stampText } from '../src/stamp.ts';
-import { addTidy, cleanupAll, cleanupList, defaultSettings, emptyRec, emptyState, markGone, mergeStates, patchPhoto, patchSettings, readState } from '../src/state.ts';
+import { addTidy, cleanupAll, cleanupList, defaultSettings, patchProgress, emptyRec, emptyState, markGone, mergeStates, patchPhoto, patchSettings, readState } from '../src/state.ts';
 import { applyTrack, boxOf, movePoints, trackJobs } from '../src/tracking.ts';
 import type { Marks, PhotoInfo, PhotoRec, State } from '../src/types.ts';
 
@@ -376,4 +376,16 @@ test('look: the app starts with the same numbers the Swift side has built in', a
     assert.ok(m, `${k} in Look.swift`);
     assert.equal(Number(m[1]), v, k);
   }
+});
+
+test('state: your place in Crop follows whichever device moved last, and survives reading back', () => {
+  const work = { title: 'Maxima UnEdit', keys: ['a', 'b', 'c'], index: 1, id: 'album:1' };
+  const ipad = patchProgress(emptyState(), work, { 'album:1': 'b' }, 100);
+  const phone = patchProgress(emptyState(), { ...work, index: 2 }, { 'album:1': 'c' }, 200);
+  assert.equal(mergeStates(ipad, phone).progress?.work?.index, 2);
+  assert.equal(mergeStates(phone, ipad).progress?.work?.index, 2);
+  assert.equal(mergeStates(ipad, emptyState()).progress?.places['album:1'], 'b');
+  const back = readState(JSON.parse(JSON.stringify(phone)));
+  assert.deepEqual(back?.progress?.work, { ...work, index: 2 });
+  assert.equal(readState({ photos: {}, progress: { work: { title: 'x', keys: [] } } })?.progress?.work, null);
 });

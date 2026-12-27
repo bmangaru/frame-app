@@ -33,6 +33,8 @@ export type Marks = {
   by: 'hand' | 'track';
   /** Tracking lost the car or boat on this photo: it needs a look. */
   lost: boolean;
+  /** Two points on the ridge or river edge, to line it up at your favorite height. */
+  ridge?: Pt[] | null;
 };
 
 /** A crop you saved for one size. */
@@ -101,6 +103,10 @@ export type Settings = {
   look: { profile: Profile | 'auto'; strength: number; on: boolean };
   stamp: { on: boolean; time: boolean };
   keepPlace: boolean;
+  /** What Save does next: stay on the photo, go to the next size, or the next photo that needs this size. */
+  afterSave?: 'stay' | 'size' | 'photo';
+  /** Where the ridge line snaps to in each size, 0–1 from the top (43% if not set). */
+  ridgeAt?: Record<string, number>;
 };
 
 /** What iPhone and iPad share through iCloud. */
@@ -114,7 +120,14 @@ export type State = {
   tidy: Record<string, string[]>;
   /** Photos Clean up moved to Recently Deleted, so the other device doesn't bring them back. */
   gone: string[];
+  /** Where you are in Crop (the set you're working through, and your place in each album), shared so the other device picks up there. */
+  progress?: Progress;
 };
+
+/** A set of photos you're working through in Crop: picked, an album, a filter or a shoot. */
+export type WorkSet = { title: string; keys: string[]; index: number; id?: string | null };
+
+export type Progress = { savedAt: number; work: WorkSet | null; places: Record<string, string> };
 
 export type Session = {
   /** The first photo's key. */

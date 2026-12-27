@@ -1,5 +1,5 @@
 import { BUILT_IN, healSizes } from './sizes';
-import type { Marks, PhotoRec, Settings, State } from './types';
+import type { Marks, PhotoRec, Progress, Settings, State, WorkSet } from './types';
 
 /**
  * What Frame remembers, shared between iPhone and iPad through one file in iCloud.
@@ -63,6 +63,20 @@ function readRec(raw: unknown): PhotoRec | null {
   } as PhotoRec;
 }
 
+function readWork(raw: unknown): WorkSet | null {
+  if (!isThing(raw) || typeof raw.title !== 'string' || !Array.isArray(raw.keys)) return null;
+  const keys = strings(raw.keys);
+  if (!keys.length) return null;
+  return { title: raw.title, keys, index: Math.max(0, Math.min(keys.length - 1, Math.round(num(raw.index, 0)))), id: typeof raw.id === 'string' ? raw.id : null };
+}
+
+function readProgress(raw: unknown): Progress | undefined {
+  if (!isThing(raw)) return undefined;
+  const places: Record<string, string> = {};
+  if (isThing(raw.places)) for (const [k, v] of Object.entries(raw.places)) if (typeof v === 'string') places[k] = v;
+  return { savedAt: num(raw.savedAt, 0), work: readWork(raw.work), places };
+}
+
 /** Reads a saved state, whatever version wrote it. Null when it isn't one. */
 export function readState(raw: unknown): State | null {
   if (!isThing(raw) || !isThing(raw.photos)) return null;
@@ -73,7 +87,8 @@ export function readState(raw: unknown): State | null {
   }
   const tidy: Record<string, string[]> = {};
   if (isThing(raw.tidy)) for (const [k, v] of Object.entries(raw.tidy)) tidy[k] = strings(v);
-  return { ...raw, v: 1, settings: readSettings(raw.settings), photos, made: strings(raw.made), tidy, gone: strings(raw.gone) } as State;
+  const progress = readProgress(raw.progress);
+  return { ...raw, v: 1, settings: readSettings(raw.settings), photos, made: strings(raw.made), tidy, gone: strings(raw.gone), ...(progress ? { progress } : null) } as State;
 }
 
 /** How many deleted photos to remember (so the other device doesn't bring them back). */
@@ -95,7 +110,9 @@ export function mergeStates(a: State, b: State): State {
       if (list.length) tidy[k] = list;
     }
   const settings = b.settings.savedAt > a.settings.savedAt ? b.settings : a.settings;
-  return { ...b, ...a, v: 1, settings, photos, made: [...new Set([...a.made, ...b.made])], tidy, gone } as State;
+  // Where you are in Crop: whichever device moved last.
+  const progress = (b.progress?.savedAt ?? -1) > (a.progress?.savedAt ?? -1) ? b.progress : a.progress;
+  return { ...b, ...a, v: 1, settings, photos, made: [...new Set([...a.made, ...b.made])], tidy, gone, ...(progress ? { progress } : null) } as State;
 }
 
 export const goneOf = (s: State): string[] => s.gone ?? [];
@@ -108,6 +125,11 @@ export function patchPhoto(s: State, key: string, patch: Partial<PhotoRec>, now:
 
 export function patchSettings(s: State, patch: Partial<Settings>, now: number): State {
   return { ...s, settings: { ...s.settings, ...patch, savedAt: Math.max(now, s.settings.savedAt + 1) } };
+}
+
+/** Where you are in Crop, for the other device. */
+export function patchProgress(s: State, work: WorkSet | null, places: Record<string, string>, now: number): State {
+  return { ...s, progress: { savedAt: Math.max(now, (s.progress?.savedAt ?? 0) + 1), work, places } };
 }
 
 /** Photos Frame made are remembered so they never show up as photos to sort. */

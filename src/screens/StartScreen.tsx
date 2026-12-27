@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Go } from '../../App';
@@ -7,6 +7,7 @@ import Photo from '../components/Photo';
 import Loading from '../components/Loading';
 import { Button, IconButton } from '../components/ui';
 import { useFrame } from '../frame';
+import type { PhotoInfo } from '../types';
 import * as haptic from '../haptics';
 import { ACCENT, C } from '../theme';
 
@@ -74,6 +75,7 @@ export default function StartScreen({ go }: { go: Go }) {
             go.sheet({ name: 'albums' });
           }}
         />
+        <Filters go={go} />
         {f.access === 'limited' ? (
           <Text style={{ color: C.sub, fontSize: 13, lineHeight: 19, textAlign: 'center' }}>Frame can only see some of your photos. Settings › Apps › Frame › Photos › Full Access lets it see them all.</Text>
         ) : null}
@@ -88,6 +90,60 @@ export default function StartScreen({ go }: { go: Go }) {
         ) : null}
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+/**
+ * Quick filters: every photo you've cropped for a size (to go back and redo them), plus Memories and Rejected.
+ * Each opens in Crop like an album, and remembers where you were.
+ */
+function Filters({ go }: { go: Go }) {
+  const f = useFrame();
+  const groups = useMemo(() => {
+    const recs = Object.entries(f.state.photos);
+    const pick = (test: (r: (typeof recs)[number][1]) => boolean) =>
+      recs
+        .filter(([, r]) => test(r))
+        .map(([k]) => f.byKey.get(k))
+        .filter((p): p is PhotoInfo => !!p)
+        .sort((a, b) => a.t - b.t);
+    const out: { id: string; label: string; list: PhotoInfo[]; tone: 'size' | 'memory' | 'reject' }[] = [];
+    for (const s of f.settings.sizes.filter((x) => !x.hidden)) {
+      const list = pick((r) => !!r.crops?.[s.id]);
+      if (list.length) out.push({ id: `crops:${s.id}`, label: s.name, list, tone: 'size' });
+    }
+    const mem = pick((r) => r.verdict === 'memory');
+    if (mem.length) out.push({ id: 'verdict:memory', label: 'Memories', list: mem, tone: 'memory' });
+    const rej = pick((r) => r.verdict === 'reject');
+    if (rej.length) out.push({ id: 'verdict:reject', label: 'Rejected', list: rej, tone: 'reject' });
+    return out;
+  }, [f.state.photos, f.byKey, f.settings.sizes]);
+  if (!groups.length) return null;
+  return (
+    <View style={{ gap: 10, marginTop: 10 }}>
+      <Text style={st.kicker}>CROPPED FOR</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {groups.map((g) => {
+          const fg = g.tone === 'memory' ? C.purple : g.tone === 'reject' ? C.red : ACCENT;
+          const bg = g.tone === 'memory' ? C.purpleDeep : g.tone === 'reject' ? C.redDeep : C.tealDeep;
+          return (
+            <Pressable
+              key={g.id}
+              accessibilityRole="button"
+              accessibilityLabel={`Open ${g.list.length} ${g.label} photos`}
+              onPress={() => {
+                haptic.tap();
+                if (f.openWork(g.tone === 'size' ? `${g.label} crops` : g.label, g.list, undefined, g.id)) go.page({ name: 'work' });
+              }}
+              style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 8, height: 44, paddingHorizontal: 16, borderRadius: 999, backgroundColor: bg, opacity: pressed ? 0.8 : 1 }]}
+            >
+              <Text style={{ color: fg, fontSize: 15, fontWeight: '700' }}>{g.label}</Text>
+              <Text style={{ color: fg, fontSize: 13, opacity: 0.8 }}>{g.list.length.toLocaleString('en-US')}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
   );
 }
 

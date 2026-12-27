@@ -9,11 +9,15 @@ import type { Marks, Pt } from '../types';
  * The car and boat marks drawn over a photo. `w`×`h` is the box the photo fills, in points.
  * `pending` are taps that don't make a full mark yet.
  */
-export function MarksLayer({ marks, w, h, pending }: { marks: Marks | null; w: number; h: number; pending?: { kind: 'car' | 'boat'; pts: Pt[] } | null }) {
+/** The ridge line's color (pink, so it never looks like the car or the boat). */
+export const RIDGE = '#FF7AB6';
+
+export function MarksLayer({ marks, w, h, pending }: { marks: Marks | null; w: number; h: number; pending?: { kind: 'car' | 'boat' | 'ridge'; pts: Pt[] } | null }) {
   const P = (p: Pt) => ({ x: p[0] * w, y: p[1] * h });
   const tick = Math.max(10, Math.min(w, h) * 0.035);
-  const car = pending?.kind === 'car' ? pending.pts : marks?.car ?? null;
-  const boat = pending?.kind === 'boat' ? pending.pts : marks?.boat ?? null;
+  const car = pending?.kind === 'car' ? pending.pts : (marks?.car ?? null);
+  const boat = pending?.kind === 'boat' ? pending.pts : (marks?.boat ?? null);
+  const ridge = pending?.kind === 'ridge' ? pending.pts : (marks?.ridge ?? null);
   const front = marks?.view === 'front';
   const carColor = marks?.lost && marks.by === 'track' ? C.orange : C.teal;
   return (
@@ -40,6 +44,10 @@ export function MarksLayer({ marks, w, h, pending }: { marks: Marks | null; w: n
         const q = P(p);
         return <Line key={`b${i}`} x1={q.x} y1={q.y - tick * 1.2} x2={q.x} y2={q.y + tick * 1.2} stroke={C.blue} strokeWidth={3} strokeLinecap="round" />;
       })}
+      {ridge?.map((p, i) => (
+        <Circle key={`r${i}`} cx={P(p).x} cy={P(p).y} r={tick * 0.35} fill={RIDGE} stroke="#000" strokeOpacity={0.5} strokeWidth={1} />
+      ))}
+      {ridge && ridge.length >= 2 ? <Line x1={P(ridge[0]).x} y1={P(ridge[0]).y} x2={P(ridge[1]).x} y2={P(ridge[1]).y} stroke={RIDGE} strokeWidth={2.5} /> : null}
       {boat && boat.length >= 2 ? <Line x1={P(boat[0]).x} y1={P(mid(boat[0], boat[1])).y - tick * 1.5} x2={P(boat[1]).x} y2={P(mid(boat[0], boat[1])).y - tick * 1.5} stroke={C.blue} strokeWidth={2} /> : null}
     </Svg>
   );
