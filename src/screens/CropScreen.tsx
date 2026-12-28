@@ -26,7 +26,10 @@ const PLACES: { id: Place; label: string }[] = [
   { id: 'right', label: 'Right corner' },
 ];
 
-type Marking = { kind: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure'; pts: Pt[] } | null;
+type MarkKind = 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure';
+type Marking = { kind: MarkKind; pts: Pt[] } | null;
+/** One undo step: a crop before you moved it (for one size), or the marks before you changed them. */
+type Step = { kind: 'rect'; size: string; rect: Rect } | { kind: 'marks'; marks: Marks | null };
 
 const TIPS = {
   side: ['Tap the front end of the car', 'Now tap the back end'],
@@ -83,7 +86,8 @@ export default function CropScreen({ go }: { go: Go }) {
   const [live, setLive] = useState<number | null>(null);
   const [liveY, setLiveY] = useState<number | null>(null);
   // Undo and redo for crop moves, per size, on this photo.
-  const [hist, setHist] = useState<Record<string, { past: Rect[]; future: Rect[] }>>({});
+  // One undo list for this photo: crop moves (per size) and mark changes, in the order you made them.
+  const [hist, setHist] = useState<{ past: Step[]; future: Step[] }>({ past: [], future: [] });
   // Hold the photo to peek without guides; Preview shows it full screen as it'll look on the device.
   const [peek, setPeek] = useState(false);
   const [preview, setPreview] = useState(false);
@@ -107,7 +111,7 @@ export default function CropScreen({ go }: { go: Go }) {
     setMarking(null);
     setLive(null);
     setLiveY(null);
-    setHist({});
+    setHist({ past: [], future: [] });
     // Stay on the size you were using (say iPad) instead of jumping back to the first one.
     const kept = sizes.find((s) => s.id === f.lastSize);
     setSid(kept?.id ?? sizes.find((s) => !rec.crops[s.id] && !rec.skip.includes(s.id))?.id ?? sizes[0]?.id);
@@ -148,23 +152,37 @@ export default function CropScreen({ go }: { go: Go }) {
   const setRect = (r: Rect, record = true) => {
     setLive(null);
     setLiveY(null);
-    if (record) setHist((h) => ({ ...h, [size.id]: { past: [...(h[size.id]?.past ?? []), rect].slice(-60), future: [] } }));
+    if (record) setHist((h) => ({ past: [...h.past, { kind: 'rect' as const, size: size.id, rect }].slice(-80), future: [] }));
     setRects((x) => ({ ...x, [size.id]: r }));
   };
-  const steps = hist[size.id] ?? { past: [], future: [] };
+  // Every mark change goes through here so Undo can bring the old marks back.
+  const setMarks = (m: Marks | null) => {
+    setHist((h) => ({ past: [...h.past, { kind: 'marks' as const, marks }].slice(-80), future: [] }));
+    f.mark(p, m);
+  };
+  const steps = hist;
+  // The current value of whatever a step changes, so the step can be flipped onto the other list.
+  const nowOf = (st0: Step): Step => (st0.kind === 'marks' ? { kind: 'marks', marks } : { kind: 'rect', size: st0.size, rect: rects[st0.size] ?? rec.crops[st0.size]?.rect ?? st0.rect });
+  const apply = (st0: Step) => {
+    if (st0.kind === 'marks') return f.mark(p, st0.marks);
+    if (st0.size !== size.id && sizes.some((z) => z.id === st0.size)) setSid(st0.size);
+    setLive(null);
+    setLiveY(null);
+    setRects((x) => ({ ...x, [st0.size]: st0.rect }));
+  };
   const undo = () => {
     const prev = steps.past[steps.past.length - 1];
     if (!prev) return;
     haptic.tick();
-    setHist((h) => ({ ...h, [size.id]: { past: steps.past.slice(0, -1), future: [rect, ...steps.future] } }));
-    setRect(prev, false);
+    setHist({ past: steps.past.slice(0, -1), future: [nowOf(prev), ...steps.future] });
+    apply(prev);
   };
   const redo = () => {
     const nxt = steps.future[0];
     if (!nxt) return;
     haptic.tick();
-    setHist((h) => ({ ...h, [size.id]: { past: [...steps.past, rect], future: steps.future.slice(1) } }));
-    setRect(nxt, false);
+    setHist({ past: [...steps.past, nowOf(nxt)], future: steps.future.slice(1) });
+    apply(nxt);
   };
   // Tiny moves. Up and down keep the car where it is sideways.
   // With a measure point, each tap moves its gaps by exactly 0.1% and lands on the 0.1 grid.
@@ -353,7 +371,7 @@ export default function CropScreen({ go }: { go: Go }) {
     const base: Marks = marks ?? { view, car: null, boat: null, place: view === 'front' ? 'right' : 'center', by: 'hand', lost: false };
     // Measure keeps your last two points; each tap of the tool adds one.
     const nextMarks = marking.kind === 'measure' ? { ...base, view, measure: [...(base.by === 'track' ? [] : (base.measure ?? [])), ...pts].slice(-2) } : { ...base, view, [marking.kind]: pts };
-    f.mark(p, nextMarks);
+    setMarks(nextMarks);
     setMarking(null);
     // Top and bottom marked: fit the crop to them right away.
     if (marking.kind === 'span') setRect(fitRect(pts, nextMarks));
@@ -365,7 +383,7 @@ export default function CropScreen({ go }: { go: Go }) {
     setView(v);
     setMarking(null);
     // A side view's car marks mean something else on a front view, so they go.
-    if (marks) f.mark(p, { ...marks, view: v, car: null, place: v === 'front' ? 'right' : 'center' });
+    if (marks) setMarks({ ...marks, view: v, car: null, place: v === 'front' ? 'right' : 'center' });
   };
   const tip = marking ? (marking.kind === 'car' ? TIPS[view] : TIPS[marking.kind])[marking.pts.length] : null;
 
@@ -490,7 +508,7 @@ export default function CropScreen({ go }: { go: Go }) {
     </View>
   );
 
-  const markBar = <MarkBar view={view} onView={changeView} onMark={startMark} marks={marks} marking={marking} onClear={() => f.mark(p, null)} />;
+  const markBar = <MarkBar view={view} onView={changeView} onMark={startMark} marks={marks} marking={marking} onClear={(k) => marks && setMarks(k === 'all' ? null : { ...marks, [k]: null })} />;
 
   // The live feedback lines: car, ridge, and why the photo's edge is in the way.
   const feedback = (
@@ -563,8 +581,8 @@ export default function CropScreen({ go }: { go: Go }) {
   // Small tools: undo, redo, nudges, preview.
   const tools = (
     <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-      <Tool icon="arrow-undo" label="Undo" onPress={undo} off={!steps.past.length} />
-      <Tool icon="arrow-redo" label="Redo" onPress={redo} off={!steps.future.length} />
+      <Tool icon="arrow-undo" label="Undo" text onPress={undo} off={!steps.past.length} />
+      <Tool icon="arrow-redo" label="Redo" text onPress={redo} off={!steps.future.length} />
       <View style={{ width: 6 }} />
       <Tool icon="chevron-back" label="Nudge left" onPress={() => nudge(-1, 0)} />
       <Tool icon="chevron-up" label="Nudge up" onPress={() => nudge(0, -1)} />
@@ -618,7 +636,7 @@ export default function CropScreen({ go }: { go: Go }) {
               }}
             />
           ) : null}
-          <Toggle on={false} label="Clear measure" onPress={() => marks && f.mark(p, { ...marks, measure: null })} />
+          <Toggle on={false} label="Clear measure" onPress={() => marks && setMarks({ ...marks, measure: null })} />
         </View>
       ) : null}
       {groundY != null && gapNow != null && gapNow >= 0 ? (
@@ -894,7 +912,7 @@ function MeasureLines({ pts, x, y, w, k, fx, fy, fw, fh }: { pts: Pt[]; x: Share
 }
 
 /** A small square tool button (undo, redo, nudge, preview). */
-function Tool({ icon, label, onPress, off }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void; off?: boolean }) {
+function Tool({ icon, label, onPress, off, text }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void; off?: boolean; text?: boolean }) {
   return (
     <Pressable
       accessibilityRole="button"
@@ -902,9 +920,10 @@ function Tool({ icon, label, onPress, off }: { icon: React.ComponentProps<typeof
       accessibilityState={{ disabled: !!off }}
       disabled={off}
       onPress={onPress}
-      style={({ pressed }) => [st.zoomBtn, { width: 40, height: 40, opacity: off ? 0.35 : pressed ? 0.7 : 1 }]}
+      style={({ pressed }) => [st.zoomBtn, text ? { height: 40, paddingHorizontal: 12, flexDirection: 'row', gap: 6 } : { width: 40, height: 40 }, { opacity: off ? 0.35 : pressed ? 0.7 : 1 }]}
     >
       <Ionicons name={icon} size={18} color={C.text} />
+      {text ? <Text style={{ color: C.text, fontSize: 14, fontWeight: '700' }}>{label}</Text> : null}
     </Pressable>
   );
 }
@@ -1172,8 +1191,20 @@ function MarkBar({
   onMark: (k: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure') => void;
   marks: Marks | null;
   marking: Marking;
-  onClear: () => void;
+  onClear: (k: MarkKind | 'all') => void;
 }) {
+  // The trash opens a list of what's marked, so you can remove just one (Undo brings it back).
+  const [bin, setBin] = useState(false);
+  const present = (
+    [
+      ['car', view === 'front' ? 'Lights + badge' : 'Car ends'],
+      ['boat', 'Boat ends'],
+      ['ridge', 'Ridge'],
+      ['span', 'Top + bottom'],
+      ['ground', 'Car bottom'],
+      ['measure', 'Measure'],
+    ] as [MarkKind, string][]
+  ).filter(([k]) => (k === 'measure' && marks?.by === 'track' ? false : !!marks?.[k]?.length));
   const seg = (v: ViewKind, label: string) => (
     <Pressable accessibilityRole="button" accessibilityState={{ selected: view === v }} onPress={() => onView(v)} style={[st.seg, view === v && { backgroundColor: C.line }]}>
       <Text style={{ color: view === v ? C.text : C.sub, fontSize: 14, fontWeight: '600' }}>{label}</Text>
@@ -1199,11 +1230,56 @@ function MarkBar({
         {tool('car', view === 'front' ? 'Lights + badge' : 'Car ends', 'car-outline', C.teal)}
         {tool('boat', 'Boat ends', 'boat-outline', C.blue)}
         {marks ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Clear marks" onPress={onClear} style={[st.tool, { flex: 0, paddingHorizontal: 14 }]}>
-            <Ionicons name="trash-outline" size={18} color={C.sub} />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Remove marks"
+            accessibilityState={{ expanded: bin }}
+            onPress={() => {
+              haptic.tick();
+              setBin((b) => !b);
+            }}
+            style={[st.tool, { flex: 0, paddingHorizontal: 14 }, bin && { backgroundColor: C.redDeep }]}
+          >
+            <Ionicons name={bin ? 'close' : 'trash-outline'} size={18} color={bin ? C.red : C.sub} />
           </Pressable>
         ) : null}
       </View>
+      {bin && marks ? (
+        <View style={{ backgroundColor: C.card, borderRadius: 14, padding: 10, gap: 8 }}>
+          <Text style={{ color: C.sub, fontSize: 12, fontWeight: '700', letterSpacing: 0.6 }}>REMOVE ONE MARK</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {present.map(([k, label]) => (
+              <Pressable
+                key={k}
+                accessibilityRole="button"
+                accessibilityLabel={`Remove ${label}`}
+                onPress={() => {
+                  haptic.tick();
+                  onClear(k);
+                  if (present.length <= 1) setBin(false);
+                }}
+                style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, paddingHorizontal: 12, borderRadius: 999, backgroundColor: C.redDeep }}
+              >
+                <Ionicons name="close-circle" size={16} color={C.red} />
+                <Text style={{ color: C.text, fontSize: 14, fontWeight: '600' }}>{label}</Text>
+              </Pressable>
+            ))}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Remove all marks"
+              onPress={() => {
+                haptic.tick();
+                onClear('all');
+                setBin(false);
+              }}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: C.red }}
+            >
+              <Ionicons name="trash" size={15} color={C.red} />
+              <Text style={{ color: C.red, fontSize: 14, fontWeight: '700' }}>All</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {tool('ridge', 'Ridge', 'analytics-outline', RIDGE)}
         {tool('span', 'Top + bottom', 'resize-outline', SPAN)}
