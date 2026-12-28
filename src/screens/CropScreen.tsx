@@ -167,7 +167,7 @@ export default function CropScreen({ go }: { go: Go }) {
   // With a measure point, each tap moves its gaps by exactly 0.1% and lands on the 0.1 grid.
   const nudge = (dx: number, dy: number) => {
     haptic.tick();
-    const m = marks?.measure?.[0];
+    const m = marks?.by !== 'track' ? marks?.measure?.[0] : undefined;
     const step = m ? 0.001 : NUDGE;
     let nx = rect[0] + dx * step * rect[2];
     let ny = rect[1] + dy * step * rect[3];
@@ -296,7 +296,8 @@ export default function CropScreen({ go }: { go: Go }) {
   const span = marks?.span && marks.span.length >= 2 ? marks.span : null;
   const room = span ? { top: (Math.min(span[0][1], span[1][1]) - rect[1]) / rect[3], bottom: (rect[1] + rect[3] - Math.max(span[0][1], span[1][1])) / rect[3] } : null;
   // Measure: each point's gap to its nearest side edge and its nearest top or bottom edge, in this crop.
-  const measured = marks?.measure?.length ? marks.measure : null;
+  // Only a point you placed on this photo: older versions carried it along with the car marks.
+  const measured = marks?.by !== 'track' && marks?.measure?.length ? marks.measure : null;
   const gapsOf = (r: Rect): Gap[] =>
     (measured ?? []).map((m) => {
       const gx = (m[0] - r[0]) / r[2];
@@ -348,7 +349,7 @@ export default function CropScreen({ go }: { go: Go }) {
     if (pts.length < need) return setMarking({ ...marking, pts });
     const base: Marks = marks ?? { view, car: null, boat: null, place: view === 'front' ? 'right' : 'center', by: 'hand', lost: false };
     // Measure keeps your last two points; each tap of the tool adds one.
-    const nextMarks = marking.kind === 'measure' ? { ...base, view, measure: [...(base.measure ?? []), ...pts].slice(-2) } : { ...base, view, [marking.kind]: pts };
+    const nextMarks = marking.kind === 'measure' ? { ...base, view, measure: [...(base.by === 'track' ? [] : (base.measure ?? [])), ...pts].slice(-2) } : { ...base, view, [marking.kind]: pts };
     f.mark(p, nextMarks);
     setMarking(null);
     // Top and bottom marked: fit the crop to them right away.
@@ -1144,7 +1145,7 @@ function MarkBar({
     </Pressable>
   );
   const tool = (kind: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure', label: string, icon: React.ComponentProps<typeof Ionicons>['name'], color: string) => {
-    const has = !!marks?.[kind]?.length;
+    const has = kind === 'measure' && marks?.by === 'track' ? false : !!marks?.[kind]?.length;
     const on = marking?.kind === kind;
     return (
       <Pressable accessibilityRole="button" accessibilityState={{ selected: on }} onPress={() => onMark(kind)} style={[st.tool, { flexDirection: 'row', gap: 6 }, on && { backgroundColor: C.tealDeep }]}>
