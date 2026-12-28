@@ -68,6 +68,9 @@ export default function CropScreen({ go }: { go: Go }) {
   const [sid, setSid] = useState<string | undefined>(f.lastSize ?? undefined);
   // The strip photo whose crops list is open.
   const [tagsAt, setTagsAt] = useState<number | null>(null);
+  // While marking: bumping this zooms the magnifier back out; `lookZ` is how far in it is.
+  const [fitTick, setFitTick] = useState(0);
+  const [lookZ, setLookZ] = useState(1);
   const [rects, setRects] = useState<Record<string, Rect>>({});
   const [stamps, setStamps] = useState<Record<string, Pt | null>>({});
   const [look, setLook] = useState(f.settings.look.on);
@@ -428,7 +431,37 @@ export default function CropScreen({ go }: { go: Go }) {
       <Ionicons name="finger-print-outline" size={20} color={ACCENT} />
       <View style={{ flex: 1, gap: 2 }}>
         <Text style={{ color: C.text, fontSize: 15 }}>{tip}</Text>
-        <Text style={{ color: C.sub, fontSize: 12 }}>Pinch to zoom in, drag to move around</Text>
+        <Text style={{ color: C.sub, fontSize: 12 }}>Pinch to zoom in or out, drag to move around</Text>
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+          {lookZ > 1.02 ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                haptic.tick();
+                setFitTick((n) => n + 1);
+              }}
+              hitSlop={6}
+              style={st.miniBtn}
+            >
+              <Ionicons name="contract-outline" size={14} color={C.text} />
+              <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>Zoom out ({lookZ.toFixed(1)}×)</Text>
+            </Pressable>
+          ) : null}
+          {marking.pts.length ? (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                haptic.tick();
+                setMarking({ ...marking, pts: marking.pts.slice(0, -1) });
+              }}
+              hitSlop={6}
+              style={st.miniBtn}
+            >
+              <Ionicons name="arrow-undo-outline" size={14} color={C.text} />
+              <Text style={{ color: C.text, fontSize: 13, fontWeight: '700' }}>Undo point</Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
       <Pressable accessibilityRole="button" onPress={() => setMarking(null)} hitSlop={8}>
         <Text style={{ color: ACCENT, fontSize: 15, fontWeight: '700' }}>Cancel</Text>
@@ -664,6 +697,8 @@ export default function CropScreen({ go }: { go: Go }) {
 
   const stage = (
     <Stage
+      fitTick={fitTick}
+      onLookZ={setLookZ}
       key={`${p.key}-${size.id}`}
       photo={{ id: p.id, w: p.w, h: p.h }}
       size={size}
@@ -1323,6 +1358,8 @@ function Stage({
   edges,
   peek,
   onPeek,
+  fitTick,
+  onLookZ,
   rect,
   onRect,
   areaW,
@@ -1350,6 +1387,10 @@ function Stage({
   /** Holding the photo: guides hidden. */
   peek: boolean;
   onPeek: (on: boolean) => void;
+  /** Bumped to zoom the marking magnifier back out. */
+  fitTick: number;
+  /** How far in the marking magnifier is (1 = whole picture). */
+  onLookZ: (z: number) => void;
   rect: Rect;
   onRect: (r: Rect) => void;
   areaW: number;
@@ -1490,33 +1531,49 @@ function Stage({
   const vx = useSharedValue(0);
   const vy = useSharedValue(0);
   const v0 = useSharedValue({ z: 1, x: 0, y: 0, fx: 0, fy: 0 });
+  const p0 = useSharedValue({ x: 0, y: 0 });
+  const lastZ = useSharedValue(1);
+  const lookZ = (z: number) => onLookZ(z);
+  const tellZ = () => {
+    'worklet';
+    const z = Math.round(vz.value * 10) / 10;
+    if (z !== lastZ.value) {
+      lastZ.value = z;
+      scheduleOnRN(lookZ, z);
+    }
+  };
+  // Back to the whole picture when you finish marking, and whenever you tap Zoom out.
   useEffect(() => {
-    if (marking) return;
+    if (marking && !fitTick) return;
     vz.value = withTiming(1, timing(MOTION.base));
     vx.value = withTiming(0, timing(MOTION.base));
     vy.value = withTiming(0, timing(MOTION.base));
+    lastZ.value = 1;
+    onLookZ(1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [marking]);
+  }, [marking, fitTick]);
   const keepView = () => {
     'worklet';
     vx.value = Math.min(0, Math.max(areaW - areaW * vz.value, vx.value));
     vy.value = Math.min(0, Math.max(areaH - areaH * vz.value, vy.value));
   };
   const viewStyle = useAnimatedStyle(() => ({ transform: [{ translateX: vx.value }, { translateY: vy.value }, { scale: vz.value }] }));
+  // One finger drags; two fingers pinch (they used to share a starting point and could fight over it).
   const lookPan = Gesture.Pan()
     .enabled(marking)
     .minDistance(10)
-    .onBegin(() => {
-      v0.value = { z: vz.value, x: vx.value, y: vy.value, fx: 0, fy: 0 };
+    .maxPointers(1)
+    .onStart(() => {
+      p0.value = { x: vx.value, y: vy.value };
     })
     .onUpdate((e) => {
-      vx.value = v0.value.x + e.translationX;
-      vy.value = v0.value.y + e.translationY;
+      vx.value = p0.value.x + e.translationX;
+      vy.value = p0.value.y + e.translationY;
       keepView();
     });
   const lookPinch = Gesture.Pinch()
     .enabled(marking)
-    .onBegin((e) => {
+    .onStart((e) => {
       v0.value = { z: vz.value, x: vx.value, y: vy.value, fx: e.focalX, fy: e.focalY };
     })
     .onUpdate((e) => {
@@ -1526,7 +1583,9 @@ function Stage({
       vy.value = v0.value.fy - ((v0.value.fy - v0.value.y) * z) / v0.value.z;
       vz.value = z;
       keepView();
-    });
+      tellZ();
+    })
+    .onEnd(() => tellZ());
   const tap = Gesture.Tap()
     .enabled(marking)
     .maxDuration(400)
@@ -1710,6 +1769,7 @@ function StampMark({
 }
 
 const st = StyleSheet.create({
+  miniBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.1)', borderRadius: 999, paddingHorizontal: 10, height: 30 },
   chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: C.line },
   kicker: { color: C.sub, fontSize: 11, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase' },
   card: { backgroundColor: C.card, borderRadius: 16, padding: 14 },
