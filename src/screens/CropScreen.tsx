@@ -162,9 +162,16 @@ export default function CropScreen({ go }: { go: Go }) {
     setRect(nxt, false);
   };
   // Tiny moves. Up and down keep the car where it is sideways.
+  // With a measure point, each tap moves its gaps by exactly 0.1% and lands on the 0.1 grid.
   const nudge = (dx: number, dy: number) => {
     haptic.tick();
-    setRect(clampRect([rect[0] + dx * NUDGE * rect[2], rect[1] + dy * NUDGE * rect[3], rect[2], rect[3]]));
+    const m = marks?.measure?.[0];
+    const step = m ? 0.001 : NUDGE;
+    let nx = rect[0] + dx * step * rect[2];
+    let ny = rect[1] + dy * step * rect[3];
+    if (m && dx) nx = onGrid(m[0], nx, rect[2], 1000);
+    if (m && dy) ny = onGrid(m[1], ny, rect[3], 1000);
+    setRect(clampRect([nx, ny, rect[2], rect[3]]));
   };
   const [ow, oh] = outputSize(size, p, rect);
   const zoom = zoomFactor(size, p, rect);
@@ -1145,6 +1152,18 @@ function ZoomSlider({ value, onChange, quality }: { value: number; onChange: (z:
   );
 }
 
+/**
+ * Moves a crop edge so a point's gap to its nearest edge lands on a round number (steps per crop: 100 = every 1%,
+ * 1000 = every 0.1%). `pos` is the point, `start` the crop's left or top, `len` its width or height.
+ */
+function onGrid(pos: number, start: number, len: number, steps: number): number {
+  'worklet';
+  const g = (pos - start) / len;
+  const far = g > 0.5;
+  const gap = Math.round((far ? 1 - g : g) * steps) / steps;
+  return far ? pos - (1 - gap) * len : pos - gap * len;
+}
+
 /** The car within this much (of the crop's width) of its spot snaps onto it. */
 const SNAP = 0.01;
 
@@ -1323,6 +1342,26 @@ function Stage({
       scheduleOnRN(liveY, dy);
     }
   };
+  // Measure: while you slide, the first point's gaps click to whole percents (fine-tune by 0.1% with the arrows).
+  // The car's spot and the ridge win when they're snapped.
+  const m0 = measure?.[0] ?? null;
+  const hasMeasure = !!m0;
+  const mx0 = m0 ? m0[0] : 0;
+  const my0 = m0 ? m0[1] : 0;
+  const lastStep = useSharedValue(-1);
+  const snapMeasure = () => {
+    'worklet';
+    if (!hasMeasure) return;
+    const hh = (w.value * pw) / (ratio * ph);
+    if (!(snapped.value && hasCar)) x.value = onGrid(mx0, x.value, w.value, 100);
+    if (!(ridgeSnapped.value && hasRidge)) y.value = onGrid(my0, y.value, hh, 100);
+    const step = Math.round(x.value * 10000) * 100000 + Math.round(y.value * 10000);
+    if (step !== lastStep.value) {
+      if (lastStep.value !== -1) scheduleOnRN(tick);
+      lastStep.value = step;
+    }
+  };
+
   // Hold the photo to peek at it without any guides.
   const setPeek = (on: boolean) => onPeek(on);
   const hold = Gesture.LongPress()
@@ -1398,11 +1437,15 @@ function Stage({
       y.value = sy.value - (e.translationY * hh) / fh;
       snapX();
       snapY();
+      snapMeasure();
       keep();
       report();
       reportY();
     })
-    .onEnd(() => scheduleOnRN(commit));
+    .onEnd(() => {
+      lastStep.value = -1;
+      scheduleOnRN(commit);
+    });
   // Pinch zooms around your fingers: the spot under them stays under them.
   const pf = useSharedValue({ px: 0, py: 0, ox: 0, oy: 0 });
   const pinch = Gesture.Pinch()
