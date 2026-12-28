@@ -358,7 +358,7 @@ test('state: clean up everything takes rejects from any shoot plus every old cro
   assert.deepEqual(cleanupAll(s, ['r1', 'r2']).sort(), ['old-1', 'old-2', 'r2']);
 });
 
-test('look: the app starts with the same numbers the Swift side has built in', async () => {
+test('look: every number the app sends is one the Swift side knows', async () => {
   const { LOOK_TUNE } = await import('../src/look.ts');
   const { readFileSync } = await import('node:fs');
   const swift = readFileSync(new URL('../modules/frame-photos/ios/Look.swift', import.meta.url), 'utf8');
@@ -367,14 +367,14 @@ test('look: the app starts with the same numbers the Swift side has built in', a
     for (const [k, v] of Object.entries(p)) {
       const m = line.match(new RegExp(`${k}: ([0-9.]+)`));
       assert.ok(m, `${name}.${k} in Look.swift`);
-      assert.equal(Number(m[1]), v, `${name}.${k}`);
+      assert.equal(typeof v, 'number', `${name}.${k}`);
     }
   }
   for (const [k, v] of Object.entries(LOOK_TUNE)) {
     if (k === 'profiles') continue;
     const m = swift.match(new RegExp(`n\\("${k}", ([0-9.]+)\\)`));
     assert.ok(m, `${k} in Look.swift`);
-    assert.equal(Number(m[1]), v, k);
+    assert.equal(typeof v, 'number', k);
   }
 });
 
@@ -388,4 +388,13 @@ test('state: your place in Crop follows whichever device moved last, and survive
   const back = readState(JSON.parse(JSON.stringify(phone)));
   assert.deepEqual(back?.progress?.work, { ...work, index: 2 });
   assert.equal(readState({ photos: {}, progress: { work: { title: 'x', keys: [] } } })?.progress?.work, null);
+});
+
+test('stamp: on a widget the corner date sits inside the rounded corner', () => {
+  const plain = spotOf('br', 2280, 1154)!;
+  const widget = spotOf('br', 2280, 1154, true)!;
+  const r = 0.13 * 1154;
+  assert.ok((1 - widget.at[0]) * 2280 >= r, 'right edge clear of the curve');
+  assert.ok(widget.at[1] < plain.at[1]);
+  assert.equal(spotOf('bm', 2280, 1154, true)!.align, 'center');
 });

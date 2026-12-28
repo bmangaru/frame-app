@@ -2,14 +2,14 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, { type SharedValue, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import type { Go } from '../../App';
 import { assess, boatZone, zoneBar, type Flag } from '../checks';
 import Guides from '../components/Guides';
 import Loading, { count } from '../components/Loading';
-import { MarksLayer, RIDGE } from '../components/Overlays';
+import { GROUND, MarksLayer, MEASURE, RIDGE, SPAN } from '../components/Overlays';
 import Photo from '../components/Photo';
 import { TopBar } from '../components/ui';
 import { useFrame } from '../frame';
@@ -18,7 +18,7 @@ import { MOTION, timing } from '../motion';
 import { carMiddle, clampRect, derivedRect, fullRect, madeFrom, offTarget, outputSize, pickable, placeOnCar, startRect, TARGET, zoomFactor } from '../sizes';
 import { spotOf, stampPx, stampText } from '../stamp';
 import { ACCENT, C } from '../theme';
-import type { Marks, PhotoInfo, Place, Pt, Rect, Size, View as ViewKind } from '../types';
+import type { Gap, Marks, PhotoInfo, Place, Pt, Rect, Size, View as ViewKind } from '../types';
 
 const PLACES: { id: Place; label: string }[] = [
   { id: 'center', label: 'Low center' },
@@ -26,15 +26,23 @@ const PLACES: { id: Place; label: string }[] = [
   { id: 'right', label: 'Right corner' },
 ];
 
-type Marking = { kind: 'car' | 'boat' | 'ridge'; pts: Pt[] } | null;
+type Marking = { kind: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure'; pts: Pt[] } | null;
 
 const TIPS = {
   side: ['Tap the front end of the car', 'Now tap the back end'],
   front: ['Tap the left headlight', 'Now the right headlight', 'Now the badge'],
   boat: ['Tap one end of the boat', 'Now the other end'],
   ridge: ['Tap a point on the ridge (or the river edge)', 'Now another point further along it'],
+  ground: ['Tap the bottom of the car, where the tires meet the road'],
+  measure: ['Tap a spot to measure (the bottom of the car, or its end)'],
+  span: ['Tap the highest point to keep (the top of the building)', 'Now the lowest (the bottom of the car, or the road you want)'],
 };
 
+/** Room above and below the top and bottom marks when a size has none of its own: a little sky, more road. */
+const FIT = { top: 0.1, bottom: 0.16 };
+
+/** Room below the car's bottom when a size has none of its own yet. */
+const GROUND_GAP = 0.12;
 /** Where the ridge snaps to when a size has no height of its own yet (your ridge wallpapers used 43%). */
 const RIDGE_AT = 0.43;
 /** A nudge: 0.2% of the crop. */
@@ -165,7 +173,12 @@ export default function CropScreen({ go }: { go: Go }) {
   // The ridge line: where it sits in the crop, and where it snaps to for this size.
   const ridgeAt = f.settings.ridgeAt?.[size.id] ?? RIDGE_AT;
   const ridgeY = marks?.ridge && marks.ridge.length >= 2 ? (marks.ridge[0][1] + marks.ridge[1][1]) / 2 : null;
-  const ridgeOff = ridgeY != null ? (liveY ?? (ridgeY - rect[1]) / rect[3] - ridgeAt) : null;
+  // The car's bottom: the gap below it, and the gap you want. When it's marked it's the line that snaps
+  // (instead of the ridge), since that's the one you're placing.
+  const groundGap = f.settings.groundGap?.[size.id] ?? GROUND_GAP;
+  const groundY = marks?.ground && marks.ground.length >= 1 ? marks.ground[0][1] : null;
+  const gapNow = groundY != null ? (liveY != null ? groundGap - liveY : (rect[1] + rect[3] - groundY) / rect[3]) : null;
+  const ridgeOff = ridgeY != null ? (groundY == null && liveY != null ? liveY : (ridgeY - rect[1]) / rect[3] - ridgeAt) : null;
   // The crop against the photo's edges: why the car can't reach its spot.
   const edges = { left: rect[0] <= 0.0005, right: rect[0] + rect[2] >= 0.9995, top: rect[1] <= 0.0005, bottom: rect[1] + rect[3] >= 0.9995 };
   const blocked = off && !onSpot(off) ? (off[0] < 0 && edges.left ? 'left' : off[0] > 0 && edges.right ? 'right' : null) : null;
@@ -250,6 +263,63 @@ export default function CropScreen({ go }: { go: Go }) {
     const nx = onCar ? cm[0] - TARGET[marks.place][0] * nw : rect[0] + rect[2] / 2 - nw / 2;
     setRect(clampRect([nx, rect[1] + rect[3] / 2 - nh / 2, nw, nh]));
   };
+  // Fit: zoom and move so the top and bottom marks sit with the room you want above and below,
+  // keeping the car on its spot sideways (or the crop's middle if there's no car).
+  // Even: the same room above and below (the average of what this size uses).
+  const fitSaved = f.settings.fit?.[size.id] ?? FIT;
+  const even = !!f.settings.fitEven;
+  const fitAt = even ? { top: (fitSaved.top + fitSaved.bottom) / 2, bottom: (fitSaved.top + fitSaved.bottom) / 2 } : fitSaved;
+  const fitRect = (pts: Pt[], m: Marks | null = marks): Rect => {
+    const top = Math.min(pts[0][1], pts[1][1]);
+    const bottom = Math.max(pts[0][1], pts[1][1]);
+    const room = Math.max(0.2, 1 - fitAt.top - fitAt.bottom);
+    let nh = (bottom - top) / room;
+    let nw = (nh * size.ratio * p.h) / p.w;
+    if (nw > full[2]) {
+      nw = full[2];
+      nh = (nw * p.w) / (size.ratio * p.h);
+    }
+    const cm = carMiddle(m);
+    const nx = cm && m ? cm[0] - TARGET[m.place][0] * nw : rect[0] + rect[2] / 2 - nw / 2;
+    return clampRect([nx, top - fitAt.top * nh, nw, nh]);
+  };
+  // How much room the crop leaves above the top mark and below the bottom one.
+  const span = marks?.span && marks.span.length >= 2 ? marks.span : null;
+  const room = span ? { top: (Math.min(span[0][1], span[1][1]) - rect[1]) / rect[3], bottom: (rect[1] + rect[3] - Math.max(span[0][1], span[1][1])) / rect[3] } : null;
+  // Measure: each point's gap to its nearest side edge and its nearest top or bottom edge, in this crop.
+  const measured = marks?.measure?.length ? marks.measure : null;
+  const gapsOf = (r: Rect): Gap[] =>
+    (measured ?? []).map((m) => {
+      const gx = (m[0] - r[0]) / r[2];
+      const gy = (m[1] - r[1]) / r[3];
+      return { side: gx > 0.5 ? 'right' : 'left', sideGap: gx > 0.5 ? 1 - gx : gx, end: gy > 0.5 ? 'bottom' : 'top', endGap: gy > 0.5 ? 1 - gy : gy };
+    });
+  const gapsNow = measured ? gapsOf(rect) : null;
+  const gapsAim = f.settings.measureGaps?.[size.id] ?? null;
+  // Fit to the gaps you chose: solves the zoom from two side gaps (or one side gap plus the car's spot),
+  // then the height from a top or bottom gap.
+  const fitGaps = (): Rect | null => {
+    if (!measured || !gapsAim) return null;
+    const k = p.w / (size.ratio * p.h);
+    const sides = measured.slice(0, gapsAim.length).map((m, i) => ({ pos: m[0], a: gapsAim[i].side === 'right' ? 1 - gapsAim[i].sideGap : gapsAim[i].sideGap }));
+    const ends = measured.slice(0, gapsAim.length).map((m, i) => ({ pos: m[1], b: gapsAim[i].end === 'bottom' ? 1 - gapsAim[i].endGap : gapsAim[i].endGap }));
+    let nw = rect[2];
+    let nx = rect[0];
+    const cm = carMiddle(marks);
+    if (sides.length >= 2 && Math.abs(sides[0].a - sides[1].a) > 0.05) {
+      nw = (sides[0].pos - sides[1].pos) / (sides[0].a - sides[1].a);
+      nx = sides[0].pos - sides[0].a * nw;
+    } else if (sides.length && cm && marks && Math.abs(sides[0].a - TARGET[marks.place][0]) > 0.05) {
+      const t = TARGET[marks.place][0];
+      nw = (sides[0].pos - cm[0]) / (sides[0].a - t);
+      nx = cm[0] - t * nw;
+    } else if (sides.length) nx = sides[0].pos - sides[0].a * nw;
+    if (!(nw > 0.02)) return null;
+    nw = Math.min(nw, full[2]);
+    const nh = nw * k;
+    const ny = ends.length ? ends[0].pos - ends[0].b * nh : rect[1];
+    return clampRect([nx, ny, nw, nh]);
+  };
   const reset = () => {
     haptic.tick();
     setRect(startRect(p, size, marks));
@@ -257,8 +327,8 @@ export default function CropScreen({ go }: { go: Go }) {
   };
 
   // Marking the car and boat (taps on the photo place the points).
-  const need = marking ? (marking.kind === 'car' && view === 'front' ? 3 : 2) : 0;
-  const startMark = (kind: 'car' | 'boat' | 'ridge') => {
+  const need = marking ? (marking.kind === 'ground' || marking.kind === 'measure' ? 1 : marking.kind === 'car' && view === 'front' ? 3 : 2) : 0;
+  const startMark = (kind: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure') => {
     haptic.tap();
     setMarking((m) => (m?.kind === kind ? null : { kind, pts: [] }));
   };
@@ -268,8 +338,12 @@ export default function CropScreen({ go }: { go: Go }) {
     const pts = [...marking.pts, pt];
     if (pts.length < need) return setMarking({ ...marking, pts });
     const base: Marks = marks ?? { view, car: null, boat: null, place: view === 'front' ? 'right' : 'center', by: 'hand', lost: false };
-    f.mark(p, { ...base, view, [marking.kind]: pts });
+    // Measure keeps your last two points; each tap of the tool adds one.
+    const nextMarks = marking.kind === 'measure' ? { ...base, view, measure: [...(base.measure ?? []), ...pts].slice(-2) } : { ...base, view, [marking.kind]: pts };
+    f.mark(p, nextMarks);
     setMarking(null);
+    // Top and bottom marked: fit the crop to them right away.
+    if (marking.kind === 'span') setRect(fitRect(pts, nextMarks));
   };
   const changeView = (v: ViewKind) => {
     if (v === view) return;
@@ -365,11 +439,58 @@ export default function CropScreen({ go }: { go: Go }) {
           <Text style={{ color: onSpot(off) ? C.green : C.text, fontSize: 14, fontWeight: '600', flex: 1 }}>{offText(off, marks?.place ?? 'center')}</Text>
         </View>
       ) : null}
+      {gapsNow?.map((g, i2) => {
+        const aim = gapsAim?.[i2];
+        const near = (a: number, b?: number) => b != null && Math.abs(a - b) < 0.005;
+        return (
+          <View key={`g${i2}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: g.sideGap < 0 || g.endGap < 0 ? C.red : aim && near(g.sideGap, aim.sideGap) && near(g.endGap, aim.endGap) ? C.green : MEASURE }} />
+            <Text style={{ color: C.text, fontSize: 14, fontWeight: '600', flex: 1 }}>
+              {measured && measured.length > 1 ? `Point ${i2 + 1}: ` : ''}
+              {(g.endGap * 100).toFixed(1)}% from the {g.end} · {(g.sideGap * 100).toFixed(1)}% from the {g.side}
+              {aim ? <Text style={{ color: C.sub, fontWeight: '400' }}>{`  (aim ${(aim.endGap * 100).toFixed(1)} / ${(aim.sideGap * 100).toFixed(1)})`}</Text> : null}
+            </Text>
+          </View>
+        );
+      })}
+      {gapNow != null ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: gapNow < 0 ? C.red : Math.abs(gapNow - groundGap) < 0.0005 ? C.green : GROUND }} />
+          <Text style={{ color: Math.abs(gapNow - groundGap) < 0.0005 ? C.green : C.text, fontSize: 14, fontWeight: '600', flex: 1 }}>
+            {gapNow < 0 ? 'The car is cut off at the bottom' : Math.abs(gapNow - groundGap) < 0.0005 ? `Car bottom ${Math.round(groundGap * 100)}% up · on its line` : `Car bottom ${(gapNow * 100).toFixed(1)}% from the bottom`}
+            <Text style={{ color: C.sub, fontWeight: '400' }}>{Math.abs(gapNow - groundGap) < 0.0005 ? '' : `  (aim ${Math.round(groundGap * 100)}%)`}</Text>
+          </Text>
+        </View>
+      ) : null}
       {ridgeOff != null ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: Math.abs(ridgeOff) < 0.0005 ? C.green : RIDGE }} />
           <Text style={{ color: Math.abs(ridgeOff) < 0.0005 ? C.green : C.text, fontSize: 14, fontWeight: '600', flex: 1 }}>
             {Math.abs(ridgeOff) < 0.0005 ? 'Ridge on its line' : `Ridge ${(Math.abs(ridgeOff) * 100).toFixed(1)}% ${ridgeOff < 0 ? 'above' : 'below'} its line`}
+          </Text>
+        </View>
+      ) : null}
+      {room ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View
+            style={{
+              width: 10,
+              height: 10,
+              borderRadius: 5,
+              backgroundColor: room.top < 0 || room.bottom < 0 ? C.red : (even ? Math.abs(room.top - room.bottom) >= 0.01 : room.top + 0.015 < fitAt.top || room.bottom + 0.015 < fitAt.bottom) ? C.orange : C.green,
+            }}
+          />
+          <Text style={{ color: C.text, fontSize: 14, fontWeight: '600', flex: 1 }}>
+            {room.top < 0 ? 'The top is cut off' : `${Math.round(room.top * 100)}% above`}
+            {' · '}
+            {room.bottom < 0 ? 'the bottom is cut off' : `${Math.round(room.bottom * 100)}% below`}
+            <Text style={{ color: C.sub, fontWeight: '400' }}>
+              {even && room.top >= 0 && room.bottom >= 0
+                ? Math.abs(room.top - room.bottom) < 0.01
+                  ? '  · even'
+                  : `  · ${Math.round(Math.abs(room.top - room.bottom) * 100)}% more ${room.top > room.bottom ? 'above' : 'below'}`
+                : `  (aim ${Math.round(fitAt.top * 100)}% / ${Math.round(fitAt.bottom * 100)}%)`}
+            </Text>
           </Text>
         </View>
       ) : null}
@@ -394,6 +515,56 @@ export default function CropScreen({ go }: { go: Go }) {
 
   const controls = (
     <View style={{ gap: 12 }}>
+      {span ? (
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Toggle on={false} label="Fit to top and bottom" onPress={() => setRect(fitRect(span))} />
+          <Toggle
+            on={even}
+            label={even ? 'Even space ✓' : 'Even space above and below'}
+            onPress={() => {
+              f.setSettings({ fitEven: !even });
+              haptic.tick();
+            }}
+          />
+          {room && room.top >= 0 && room.bottom >= 0 ? (
+            <Toggle
+              on={false}
+              label={`Use this spacing for ${size.name}`}
+              onPress={() => f.setSettings({ fit: { ...(f.settings.fit ?? {}), [size.id]: { top: Math.round(room.top * 1000) / 1000, bottom: Math.round(room.bottom * 1000) / 1000 } } })}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      {gapsNow ? (
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Toggle
+            on={false}
+            label={`Use these gaps for ${size.name}`}
+            onPress={() => {
+              haptic.tick();
+              f.setSettings({ measureGaps: { ...(f.settings.measureGaps ?? {}), [size.id]: gapsNow.map((g) => ({ ...g, sideGap: Math.round(g.sideGap * 1000) / 1000, endGap: Math.round(g.endGap * 1000) / 1000 })) } });
+            }}
+          />
+          {gapsAim ? (
+            <Toggle
+              on={false}
+              label="Fit to these gaps"
+              onPress={() => {
+                const r = fitGaps();
+                if (r) setRect(r);
+                else f.say("Can't fit those gaps on this photo: try marking the points again.");
+              }}
+            />
+          ) : null}
+          <Toggle on={false} label="Clear measure" onPress={() => marks && f.mark(p, { ...marks, measure: null })} />
+        </View>
+      ) : null}
+      {groundY != null && gapNow != null && gapNow >= 0 ? (
+        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+          <Toggle on={false} label={`Use ${Math.round(gapNow * 100)}% for ${size.name}`} onPress={() => f.setSettings({ groundGap: { ...(f.settings.groundGap ?? {}), [size.id]: Math.round(gapNow * 1000) / 1000 } })} />
+          <Toggle on={false} label="Put the car bottom on its line" onPress={() => setRect(clampRect([rect[0], groundY - (1 - groundGap) * rect[3], rect[2], rect[3]]))} />
+        </View>
+      ) : null}
       {ridgeY != null ? (
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           <Toggle
@@ -470,7 +641,8 @@ export default function CropScreen({ go }: { go: Go }) {
       hideLock={f.hideLock}
       onLive={setLive}
       onLiveY={setLiveY}
-      ridge={ridgeY != null ? { y: ridgeY, at: ridgeAt } : null}
+      measure={measured}
+      ridge={groundY != null ? { y: groundY, at: 1 - groundGap, color: GROUND } : ridgeY != null ? { y: ridgeY, at: ridgeAt, color: RIDGE } : null}
       edges={edges}
       peek={peek}
       onPeek={setPeek}
@@ -600,6 +772,49 @@ export default function CropScreen({ go }: { go: Go }) {
   );
 }
 
+/**
+ * Measure lines: from each point straight to its nearest side edge and its nearest top or bottom edge,
+ * with the gap in % of the crop. They follow the photo live while you drag or zoom.
+ */
+function MeasureLines({ pts, x, y, w, k, fx, fy, fw, fh }: { pts: Pt[]; x: SharedValue<number>; y: SharedValue<number>; w: SharedValue<number>; k: number; fx: number; fy: number; fw: number; fh: number }) {
+  const [r, setR] = useState<[number, number, number]>(() => [x.value, y.value, w.value]);
+  useAnimatedReaction(
+    () => [Math.round(x.value * 4000), Math.round(y.value * 4000), Math.round(w.value * 4000)],
+    (now, prev) => {
+      if (!prev || now[0] !== prev[0] || now[1] !== prev[1] || now[2] !== prev[2]) scheduleOnRN(setR, [x.value, y.value, w.value] as [number, number, number]);
+    },
+  );
+  const [rx, ry, rw] = r;
+  const rh = rw * k;
+  const label = (v: number, left: number, top: number, key: string) => (
+    <View key={key} style={{ position: 'absolute', left: left - 30, top: top - 11, width: 60, alignItems: 'center' }}>
+      <Text style={{ color: v < 0 ? C.red : '#000', backgroundColor: MEASURE, fontSize: 11, fontWeight: '800', paddingHorizontal: 5, borderRadius: 6, overflow: 'hidden' }}>{(v * 100).toFixed(1)}%</Text>
+    </View>
+  );
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {pts.map((m, i) => {
+        const gx = (m[0] - rx) / rw;
+        const gy = (m[1] - ry) / rh;
+        const sx = fx + gx * fw;
+        const sy = fy + gy * fh;
+        const right = gx > 0.5;
+        const bottom = gy > 0.5;
+        const ex = right ? fx + fw : fx;
+        const ey = bottom ? fy + fh : fy;
+        return (
+          <React.Fragment key={i}>
+            <View style={{ position: 'absolute', left: Math.min(sx, ex), top: sy - 1, width: Math.abs(ex - sx), height: 2, backgroundColor: MEASURE, opacity: 0.9 }} />
+            <View style={{ position: 'absolute', left: sx - 1, top: Math.min(sy, ey), width: 2, height: Math.abs(ey - sy), backgroundColor: MEASURE, opacity: 0.9 }} />
+            {label(right ? 1 - gx : gx, (sx + ex) / 2, sy - 12, `h${i}`)}
+            {label(bottom ? 1 - gy : gy, sx + 34, (sy + ey) / 2, `v${i}`)}
+          </React.Fragment>
+        );
+      })}
+    </View>
+  );
+}
+
 /** A small square tool button (undo, redo, nudge, preview). */
 function Tool({ icon, label, onPress, off }: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void; off?: boolean }) {
   return (
@@ -628,7 +843,7 @@ function Preview({ photo, size, rect, lockscreen, stamp, onClose }: { photo: Pho
   const cw = fw / full[2];
   const ch = (cw * photo.h) / photo.w;
   const z = full[2] / rect[2];
-  const spot = stamp ? (stamp.at ? { at: stamp.at, align: 'center' as const } : spotOf(size.stamp, stamp.ow, stamp.oh)) : null;
+  const spot = stamp ? (stamp.at ? { at: stamp.at, align: 'center' as const } : spotOf(size.stamp, stamp.ow, stamp.oh, size.guide === 'widget')) : null;
   const fontPx = stamp ? (stamp.px * fw) / stamp.ow : 0;
   const radius = size.guide === 'widget' ? fh * 0.12 : size.guide === 'vertical' ? fw * 0.12 : size.guide === 'ipad' ? fw * 0.02 : 0;
   return (
@@ -770,13 +985,27 @@ function Line({ ok, text }: { ok: boolean; text: string }) {
   );
 }
 
-function MarkBar({ view, onView, onMark, marks, marking, onClear }: { view: ViewKind; onView: (v: ViewKind) => void; onMark: (k: 'car' | 'boat' | 'ridge') => void; marks: Marks | null; marking: Marking; onClear: () => void }) {
+function MarkBar({
+  view,
+  onView,
+  onMark,
+  marks,
+  marking,
+  onClear,
+}: {
+  view: ViewKind;
+  onView: (v: ViewKind) => void;
+  onMark: (k: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure') => void;
+  marks: Marks | null;
+  marking: Marking;
+  onClear: () => void;
+}) {
   const seg = (v: ViewKind, label: string) => (
     <Pressable accessibilityRole="button" accessibilityState={{ selected: view === v }} onPress={() => onView(v)} style={[st.seg, view === v && { backgroundColor: C.line }]}>
       <Text style={{ color: view === v ? C.text : C.sub, fontSize: 14, fontWeight: '600' }}>{label}</Text>
     </Pressable>
   );
-  const tool = (kind: 'car' | 'boat' | 'ridge', label: string, icon: React.ComponentProps<typeof Ionicons>['name'], color: string) => {
+  const tool = (kind: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure', label: string, icon: React.ComponentProps<typeof Ionicons>['name'], color: string) => {
     const has = !!marks?.[kind]?.length;
     const on = marking?.kind === kind;
     return (
@@ -795,12 +1024,16 @@ function MarkBar({ view, onView, onMark, marks, marking, onClear }: { view: View
       <View style={{ flexDirection: 'row', gap: 8 }}>
         {tool('car', view === 'front' ? 'Lights + badge' : 'Car ends', 'car-outline', C.teal)}
         {tool('boat', 'Boat ends', 'boat-outline', C.blue)}
-        {tool('ridge', 'Ridge', 'analytics-outline', RIDGE)}
         {marks ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Clear marks" onPress={onClear} style={[st.tool, { flex: 0, paddingHorizontal: 14 }]}>
             <Ionicons name="trash-outline" size={18} color={C.sub} />
           </Pressable>
         ) : null}
+      </View>
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        {tool('ridge', 'Ridge', 'analytics-outline', RIDGE)}
+        {tool('span', 'Top + bottom', 'resize-outline', SPAN)}
+        {tool('measure', 'Measure', 'resize', MEASURE)}
       </View>
     </View>
   );
@@ -934,6 +1167,7 @@ function Stage({
   hideLock,
   onLive,
   onLiveY,
+  measure,
   ridge,
   edges,
   peek,
@@ -956,8 +1190,10 @@ function Stage({
   onLive?: (dx: number) => void;
   /** While you drag: how far the ridge is from its line (0–1 of the crop, minus is above). */
   onLiveY?: (dy: number) => void;
+  /** Measure points, drawn with live lines and gaps to the nearest edges. */
+  measure: Pt[] | null;
   /** The ridge's height in the photo, and where it snaps to in the crop. */
-  ridge: { y: number; at: number } | null;
+  ridge: { y: number; at: number; color: string } | null;
   /** Which sides of the crop are against the photo's edge. */
   edges: { left: boolean; right: boolean; top: boolean; bottom: boolean };
   /** Holding the photo: guides hidden. */
@@ -1178,7 +1414,7 @@ function Stage({
   });
 
   // The date stamp, where it will land in the saved crop (drag it to move it on this photo).
-  const spot = stamp ? (stamp.at ? { at: stamp.at, align: 'center' as const } : spotOf(size.stamp, stamp.ow, stamp.oh)) : null;
+  const spot = stamp ? (stamp.at ? { at: stamp.at, align: 'center' as const } : spotOf(size.stamp, stamp.ow, stamp.oh, size.guide === 'widget')) : null;
   const fontPx = stamp ? (stamp.px * fw) / stamp.ow : 0;
   const target = marks?.car ? marks.place : null;
   return (
@@ -1197,7 +1433,7 @@ function Stage({
             <View pointerEvents="none" style={[st.dim, { left: fx + fw, top: fy, width: areaW - fx - fw, height: fh }]} />
             <View pointerEvents="none" style={{ position: 'absolute', left: fx, top: fy, width: fw, height: fh, borderWidth: 2, borderColor: peek ? 'transparent' : C.text, opacity: peek ? 0 : 1 }}>
               <Guides size={size} w={fw - 4} h={fh - 4} lockscreen={!hideLock} />
-              {ridge ? <View style={{ position: 'absolute', left: 0, right: 0, top: (fh - 4) * ridge.at, borderTopWidth: 1.5, borderStyle: 'dashed', borderColor: RIDGE }} /> : null}
+              {ridge ? <View style={{ position: 'absolute', left: 0, right: 0, top: (fh - 4) * ridge.at, borderTopWidth: 1.5, borderStyle: 'dashed', borderColor: ridge.color }} /> : null}
               {target === 'center' ? <View style={{ position: 'absolute', left: (fw - 4) / 2, top: 0, bottom: 0, width: 1, backgroundColor: C.orange, opacity: 0.8 }} /> : null}
               {target === 'left' || target === 'right' ? (
                 <View
@@ -1231,6 +1467,7 @@ function Stage({
                 </View>
               ) : null}
             </View>
+            {measure && !marking && !peek ? <MeasureLines pts={measure} x={x} y={y} w={w} k={pw / (ratio * ph)} fx={fx} fy={fy} fw={fw} fh={fh} /> : null}
             {/* The photo's edge: a red glow on any side of the crop that's up against it. */}
             {!peek && edges.left ? <View pointerEvents="none" style={[st.edge, { left: fx - 2, top: fy, width: 4, height: fh }]} /> : null}
             {!peek && edges.right ? <View pointerEvents="none" style={[st.edge, { left: fx + fw - 2, top: fy, width: 4, height: fh }]} /> : null}

@@ -16,7 +16,7 @@ export function defaultSettings(): Settings {
     boatOff: 5,
     boatFar: 7,
     carTurn: 3,
-    look: { profile: 'auto', strength: 100, on: true },
+    look: { profile: 'auto', strength: 100, on: false },
     stamp: { on: true, time: false },
     keepPlace: true,
   };

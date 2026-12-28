@@ -19,6 +19,9 @@ const STATE_KEY = 'frame.state';
 const PHOTOS_KEY = 'frame.photos';
 const LOCAL_KEY = 'frame.local';
 /** Old crops and proofs you took back wait here (inside the Frame folder) until Clean up. */
+/** Frame's album of untouched originals: every photo you've cropped, as it came off the camera (no crop, look or date). */
+export const RAW_ALBUM = 'Raw photos';
+/** The album earlier versions kept replaced crops in. It becomes Raw photos (see the move at start). */
 export const OLD_ALBUM = 'Old crops';
 /** The saved date stamp: fully white, with a soft dark shadow so it shows on pale ground too. */
 export const STAMP_WHITE = 1;
@@ -123,6 +126,8 @@ export const useFrame = () => {
 
 export function FrameProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
+  // True once the first iCloud read is done (one-time changes wait for it).
+  const [synced, setSynced] = useState(false);
   const [access, setAccess] = useState<Access>(() => Native?.access() ?? 'denied');
   const [state, setStateRaw] = useState<State>(emptyState);
   const [photos, setPhotos] = useState<PhotoInfo[]>([]);
@@ -262,6 +267,7 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
       } catch {}
       setReady(true);
       await pushCloud();
+      setSynced(true);
       await refresh();
       takeInbox();
     })();
@@ -277,6 +283,38 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
       app.remove();
     };
   }, [pushCloud, refresh, takeInbox]);
+
+  // ---------------- One-time changes ----------------
+
+  // Round 9: no effects by default (the Frame look stays off unless you turn it on for a crop), and the old
+  // "Old crops" album becomes "Raw photos": its replaced crops leave it, and every photo you've cropped goes in.
+  // Runs once iCloud has been read, so it happens on one device only (whichever opens first).
+  useEffect(() => {
+    if (!synced) return;
+    const done = stateRef.current.settings.migrated ?? [];
+    const add: string[] = [];
+    if (!done.includes('look-off')) add.push('look-off');
+    const raw = !!Native?.renameIfFree && !done.includes('raw-album');
+    if (raw) add.push('raw-album');
+    if (!add.length) return;
+    setSettings({ ...(add.includes('look-off') ? { look: { ...stateRef.current.settings.look, on: false } } : null), migrated: [...done, ...add] });
+    if (!raw || !Native?.renameIfFree) return;
+    const N = Native;
+    (async () => {
+      const st = stateRef.current;
+      // Replaced crops leave the old album (Clean up still has them), then it's renamed if Raw photos isn't there yet.
+      const oldIds = await ids(Object.values(st.tidy).flat()).catch(() => [] as string[]);
+      if (oldIds.length) await N.removeFromAlbum(OLD_ALBUM, oldIds).catch(() => {});
+      await N.renameIfFree?.(OLD_ALBUM, RAW_ALBUM).catch(() => false);
+      // Every original you've cropped goes in.
+      const cropped = Object.entries(st.photos)
+        .filter(([, r]) => r.crops && Object.keys(r.crops).length)
+        .map(([k]) => k);
+      const rawIds = cropped.length ? await ids(cropped).catch(() => [] as string[]) : [];
+      if (rawIds.length) await N.addToAlbum(RAW_ALBUM, rawIds).catch(() => {});
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [synced]);
 
   // ---------------- Marks and tracking ----------------
 
@@ -346,10 +384,7 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
         if (r.verdict === 'reject') {
           await Native.removeFromAlbum('Rejected', [p.id]);
           const proof = await ids([r.proof ?? '']);
-          if (proof.length) {
-            await Native.addToAlbum(OLD_ALBUM, proof);
-            await Native.removeFromAlbum('Rejected', proof);
-          }
+          if (proof.length) await Native.removeFromAlbum('Rejected', proof);
         }
       } catch {}
       const s = sessionOf(p.key);
@@ -413,8 +448,8 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
 
   const lookFor = useCallback(
     async (p: PhotoInfo): Promise<Look | null> => {
+      // Only asked for when the Frame look switch is on for this crop.
       const l = stateRef.current.settings.look;
-      if (!l.on) return null;
       if (l.profile !== 'auto') return { profile: l.profile, strength: l.strength };
       const known = localRef.current.looks[p.key];
       if (known) return { profile: known, strength: l.strength };
@@ -425,15 +460,12 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
     [setLocal],
   );
 
-  /** Moves an old crop out of its album (into Old crops) and takes its iCloud Drive file away. */
+  /** Takes an old crop out of its album and its iCloud Drive file away. Clean up removes the photo later. */
   const retire = useCallback(
     async (old: CropRec | undefined, size: Size, sessionId: string, replacedFile: string | null) => {
       if (!old || !Native) return;
       const [oldId] = await ids([old.asset ?? '']);
-      if (oldId) {
-        await Native.addToAlbum(OLD_ALBUM, [oldId]).catch(() => {});
-        await Native.removeFromAlbum(size.name, [oldId]).catch(() => {});
-      }
+      if (oldId) await Native.removeFromAlbum(size.name, [oldId]).catch(() => {});
       if (old.file && old.file !== replacedFile) await Native.deleteDrive(size.name, old.file).catch(() => {});
       setState((s) => addTidy(s, sessionId, [old.asset]));
     },
@@ -455,7 +487,7 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
       try {
         for (const step of plan) {
           const [w, h] = outputSize(step.size, p, step.rect);
-          const spot = s.stamp.on ? (step.derived || !o.stampAt ? spotOf(step.size.stamp, w, h) : draggedSpot(o.stampAt)) : null;
+          const spot = s.stamp.on ? (step.derived || !o.stampAt ? spotOf(step.size.stamp, w, h, step.size.guide === 'widget') : draggedSpot(o.stampAt)) : null;
           const stamp = spot ? { text: stampText(p.t, s.stamp.time), at: spot.at, align: spot.align, px: stampPx(w, h), anchor: !step.derived && o.stampAt ? 'middle' : 'bottom', white: STAMP_WHITE, shadow: STAMP_SHADOW } : null;
           const saved = await Native.render(
             JSON.stringify({
@@ -485,6 +517,8 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
             return addMade(patchPhoto(x, p.key, { crops: { ...r.crops, [step.size.id]: crop }, skip: r.skip.filter((k) => k !== step.size.id) }, Date.now()), [saved.key]);
           });
         }
+        // The untouched original goes in Raw photos, so you can always find it again (builds that know the album).
+        if (Native.renameIfFree) await Native.addToAlbum(RAW_ALBUM, [p.id]).catch(() => {});
         haptic.success();
       } catch (e) {
         say(`Couldn't save the crop: ${e instanceof Error ? e.message : 'something went wrong'}`);

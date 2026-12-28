@@ -109,6 +109,9 @@ export function applyTrack(job: TrackJob, results: (TrackResult | null)[], recs:
       lost: (!!job.car && !carOk) || (!!job.boat && !boatOk),
       // The ridge hardly moves within a burst, so it carries over as marked.
       ridge: src.ridge ?? null,
+      span: src.span ?? null,
+      ground: src.ground ?? null,
+      measure: src.measure ?? null,
     };
   }
   return out;

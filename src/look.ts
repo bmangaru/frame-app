@@ -22,7 +22,8 @@ export const LOOK_TUNE = {
   vibScale: 1.1,
   warmKelvin: 2500,
   coolKelvin: 120,
-  sharpen: 0.35,
+  // Off: sharpening made the car look unnatural (Dec 27). Raise it a little (0.1–0.2) to bring some back.
+  sharpen: 0,
   sharpenRadius: 1.2,
   // How Auto picks a profile from the sky (average color of the top half, 0–255).
   sunsetRedOverBlue: 1.08,

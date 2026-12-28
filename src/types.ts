@@ -35,6 +35,12 @@ export type Marks = {
   lost: boolean;
   /** Two points on the ridge or river edge, to line it up at your favorite height. */
   ridge?: Pt[] | null;
+  /** The highest and lowest points to keep in the crop (top of the building, bottom of the car), for spacing. */
+  span?: Pt[] | null;
+  /** The bottom of the car (where the tires meet the road), to keep a set gap below it. (Before Measure.) */
+  ground?: Pt[] | null;
+  /** Measure: up to two points (say the bottom of the car and its right end); each shows its gap to the nearest edges. */
+  measure?: Pt[] | null;
 };
 
 /** A crop you saved for one size. */
@@ -105,8 +111,18 @@ export type Settings = {
   keepPlace: boolean;
   /** What Save does next: stay on the photo, go to the next size, or the next photo that needs this size. */
   afterSave?: 'stay' | 'size' | 'photo';
+  /** One-time changes already made (so they happen once, on whichever device opens first). */
+  migrated?: string[];
   /** Where the ridge line snaps to in each size, 0–1 from the top (43% if not set). */
   ridgeAt?: Record<string, number>;
+  /** Room to leave above and below the top and bottom marks in each size, 0–1 of the crop's height. */
+  fit?: Record<string, { top: number; bottom: number }>;
+  /** Top + bottom: the same room above and below (instead of more road). */
+  fitEven?: boolean;
+  /** Room below the car's bottom in each size, 0–1 of the crop's height (12% if not set). */
+  groundGap?: Record<string, number>;
+  /** Measure: the gaps you chose for each size, one per point, to the edge nearest it. */
+  measureGaps?: Record<string, Gap[]>;
 };
 
 /** What iPhone and iPad share through iCloud. */
@@ -126,6 +142,9 @@ export type State = {
 
 /** A set of photos you're working through in Crop: picked, an album, a filter or a shoot. */
 export type WorkSet = { title: string; keys: string[]; index: number; id?: string | null };
+
+/** A measured point's gaps: how far it sits from its nearest side edge and its nearest top/bottom edge, 0–1 of the crop. */
+export type Gap = { side: 'left' | 'right'; sideGap: number; end: 'top' | 'bottom'; endGap: number };
 
 export type Progress = { savedAt: number; work: WorkSet | null; places: Record<string, string> };
 

@@ -11,12 +11,21 @@ import type { Marks, Pt } from '../types';
  */
 /** The ridge line's color (pink, so it never looks like the car or the boat). */
 export const RIDGE = '#FF7AB6';
+/** The top-and-bottom (Fit) marks' color. */
+export const SPAN = '#7AD7FF';
+/** The car-bottom mark's color. */
+export const GROUND = '#B6F36B';
+/** Measure points' color. */
+export const MEASURE = '#FFE14D';
 
-export function MarksLayer({ marks, w, h, pending }: { marks: Marks | null; w: number; h: number; pending?: { kind: 'car' | 'boat' | 'ridge'; pts: Pt[] } | null }) {
+export function MarksLayer({ marks, w, h, pending }: { marks: Marks | null; w: number; h: number; pending?: { kind: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure'; pts: Pt[] } | null }) {
   const P = (p: Pt) => ({ x: p[0] * w, y: p[1] * h });
   const tick = Math.max(10, Math.min(w, h) * 0.035);
   const car = pending?.kind === 'car' ? pending.pts : (marks?.car ?? null);
   const boat = pending?.kind === 'boat' ? pending.pts : (marks?.boat ?? null);
+  const measure = pending?.kind === 'measure' ? [...(marks?.measure ?? []), ...pending.pts].slice(-2) : (marks?.measure ?? null);
+  const ground = pending?.kind === 'ground' ? pending.pts : (marks?.ground ?? null);
+  const span = pending?.kind === 'span' ? pending.pts : (marks?.span ?? null);
   const ridge = pending?.kind === 'ridge' ? pending.pts : (marks?.ridge ?? null);
   const front = marks?.view === 'front';
   const carColor = marks?.lost && marks.by === 'track' ? C.orange : C.teal;
@@ -44,6 +53,29 @@ export function MarksLayer({ marks, w, h, pending }: { marks: Marks | null; w: n
         const q = P(p);
         return <Line key={`b${i}`} x1={q.x} y1={q.y - tick * 1.2} x2={q.x} y2={q.y + tick * 1.2} stroke={C.blue} strokeWidth={3} strokeLinecap="round" />;
       })}
+      {/* Top and bottom marks: a short bar at each, the top one with a cap pointing up, the bottom one down. */}
+      {measure?.map((p, i) => (
+        <Circle key={`m${i}`} cx={P(p).x} cy={P(p).y} r={tick * 0.45} fill="none" stroke={MEASURE} strokeWidth={2.5} />
+      ))}
+      {measure?.map((p, i) => (
+        <Circle key={`md${i}`} cx={P(p).x} cy={P(p).y} r={2.5} fill={MEASURE} />
+      ))}
+      {ground?.map((p, i) => (
+        <Line key={`g${i}`} x1={0} y1={P(p).y} x2={w} y2={P(p).y} stroke={GROUND} strokeOpacity={0.8} strokeWidth={1.5} strokeDasharray="8 6" />
+      ))}
+      {ground?.map((p, i) => (
+        <Line key={`gb${i}`} x1={P(p).x - tick * 1.6} y1={P(p).y} x2={P(p).x + tick * 1.6} y2={P(p).y} stroke={GROUND} strokeWidth={3} />
+      ))}
+      {/* A dashed line right across the photo at each mark, so marks that aren't one above the other still line up by eye. */}
+      {span?.map((p, i) => (
+        <Line key={`d${i}`} x1={0} y1={P(p).y} x2={w} y2={P(p).y} stroke={SPAN} strokeOpacity={0.75} strokeWidth={1.5} strokeDasharray="8 6" />
+      ))}
+      {span?.map((p, i) => (
+        <Line key={`s${i}`} x1={P(p).x - tick * 1.6} y1={P(p).y} x2={P(p).x + tick * 1.6} y2={P(p).y} stroke={SPAN} strokeWidth={3} />
+      ))}
+      {span?.map((p, i) => (
+        <Line key={`t${i}`} x1={P(p).x} y1={P(p).y} x2={P(p).x} y2={P(p).y + (i === 0 ? -tick : tick)} stroke={SPAN} strokeWidth={3} />
+      ))}
       {ridge?.map((p, i) => (
         <Circle key={`r${i}`} cx={P(p).x} cy={P(p).y} r={tick * 0.35} fill={RIDGE} stroke="#000" strokeOpacity={0.5} strokeWidth={1} />
       ))}

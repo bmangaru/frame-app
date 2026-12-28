@@ -84,6 +84,11 @@ public class FramePhotosModule: Module {
       FramePhotosModule.renameSize(oldName, newName)
     }
 
+    /// Renames one of Frame's albums only if it exists and the new name is free. Resolves whether it did.
+    AsyncFunction("renameIfFree") { (oldName: String, newName: String) -> Bool in
+      return Library.renameIfFree(oldName, newName)
+    }
+
     /// Moves photos to Recently Deleted. iOS asks you first; resolves false if you said no.
     AsyncFunction("deletePhotos") { (ids: [String], promise: Promise) -> Void in
       FramePhotosModule.deletePhotos(ids, promise)

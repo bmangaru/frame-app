@@ -14,7 +14,7 @@ export const BUILT_IN: Size[] = [
 ];
 
 /** Album names Frame uses for other things. */
-export const RESERVED = ['memories', 'rejected', 'frame', 'old crops'];
+export const RESERVED = ['memories', 'rejected', 'frame', 'old crops', 'raw photos'];
 
 /** The sizes you can crop for (Desktop is saved with iPad, so it isn't one you pick). */
 export const pickable = (sizes: Size[]) => sizes.filter((s) => !s.hidden && !s.from);

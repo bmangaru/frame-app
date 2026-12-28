@@ -114,7 +114,8 @@ enum Library {
     PHCollection.fetchCollections(in: folder, options: nil).enumerateObjects { c, _, _ in
       guard let album = c as? PHAssetCollection else { return }
       let title = album.localizedTitle ?? ""
-      if title == "Memories" { return }
+      // Your own photos live in these two; everything else in the Frame folder Frame made.
+      if title == "Memories" || title == rawName { return }
       let assets = PHAsset.fetchAssets(in: album, options: nil)
       assets.enumerateObjects { a, _, _ in
         if title == rejectedName {
@@ -266,6 +267,37 @@ enum Library {
     try PHPhotoLibrary.shared().performChangesAndWait {
       PHAssetCollectionChangeRequest(for: album)?.removeAssets(assets)
     }
+  }
+
+  /// Frame's album of untouched originals (the photos themselves, not copies).
+  static let rawName = "Raw photos"
+
+  /// An album in the Frame folder by name, without making one.
+  static func existingAlbum(_ name: String) -> PHAssetCollection? {
+    guard let folder = findFolder() else { return nil }
+    var found: PHAssetCollection?
+    PHCollection.fetchCollections(in: folder, options: nil).enumerateObjects { (c: PHCollection, _: Int, stop: UnsafeMutablePointer<ObjCBool>) in
+      if let a = c as? PHAssetCollection, a.localizedTitle == name {
+        found = a
+        stop.pointee = true
+      }
+    }
+    return found
+  }
+
+  /// Renames an album only if it exists and the new name isn't taken (so it never makes a second one).
+  static func renameIfFree(_ old: String, _ new: String) -> Bool {
+    guard existingAlbum(new) == nil, let album = existingAlbum(old) else { return false }
+    do {
+      try PHPhotoLibrary.shared().performChangesAndWait {
+        PHAssetCollectionChangeRequest(for: album)?.title = new
+      }
+    } catch {
+      return false
+    }
+    albumCache[old] = nil
+    albumCache[new] = album.localIdentifier
+    return true
   }
 
   static func renameAlbum(_ old: String, _ new: String) throws {

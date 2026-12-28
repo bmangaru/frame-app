@@ -23,12 +23,16 @@ export type Spot = { at: Pt; align: 'left' | 'center' | 'right' };
  * Bottom right on landscape crops. On Vertical (the iPhone) it sits in the middle, just above the
  * white swipe-up bar, clear of the flashlight and camera buttons. `at` is the bottom of the text.
  */
-export function spotOf(spot: StampSpot, w: number, h: number): Spot | null {
+export function spotOf(spot: StampSpot, w: number, h: number, rounded = false): Spot | null {
   if (spot === 'off') return null;
   const m = 0.03 * Math.min(w, h);
-  if (spot === 'bm') return { at: [0.5, h > w ? 0.968 : 1 - m / h], align: 'center' };
-  if (spot === 'bl') return { at: [m / w, 1 - m / h], align: 'left' };
-  return { at: [1 - m / w, 1 - m / h], align: 'right' };
+  // A widget's rounded corners (about 13% of its height) would cut a corner date off, and the widget
+  // can trim the edges a little too: tuck it in past the curve.
+  const mx = rounded ? 0.17 * h : m;
+  const my = rounded ? 0.07 * h : m;
+  if (spot === 'bm') return { at: [0.5, h > w ? 0.968 : 1 - my / h], align: 'center' };
+  if (spot === 'bl') return { at: [mx / w, 1 - my / h], align: 'left' };
+  return { at: [1 - mx / w, 1 - my / h], align: 'right' };
 }
 
 /** A stamp you dragged: its middle sits where you let go. */

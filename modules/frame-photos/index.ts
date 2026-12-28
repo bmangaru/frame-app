@@ -30,6 +30,8 @@ export type NativeFrame = {
   renameSize(old: string, name: string): Promise<void>;
   deletePhotos(ids: string[]): Promise<boolean>;
   render(json: string): Promise<Saved>;
+  /** Renames one of Frame's albums only if it exists and the new name is free. Missing on builds before 1.0.3. */
+  renameIfFree?(oldName: string, newName: string): Promise<boolean>;
   /** The Frame look's numbers (src/look.ts). Missing on builds before 1.0.2. */
   setLook?(json: string): void;
   lookPreview(id: string, profile: string, strength: number, maxPx: number): Promise<string>;
@@ -71,6 +73,7 @@ function demoModule(): NativeFrame {
       return { id: `made-${n}`, key: `cloud-made-${n}`, file: job.driveFolder ? `IMG_${1478 + n}${job.suffix}.jpg` : '', look: job.look ? { profile: job.lookAuto ? 'clear' : job.look.profile, strength: job.look.strength } : undefined };
     },
     setLook: () => {},
+    renameIfFree: async () => false,
     lookPreview: async () => '',
     autoLook: async (id) => (DEMO_SCENES[id]?.sky === '#E8A86A' ? 'sunset' : DEMO_SCENES[id]?.sky === '#B9C3CC' ? 'haze' : 'clear'),
     // Pretend tracking: finds the boat where the pretend photo drew it.
