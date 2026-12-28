@@ -66,6 +66,8 @@ export type PhotoRec = {
   verdict: Verdict;
   /** Why it was rejected, in words ("Boat too far · 4% wide, limit 7%"). */
   reason: string | null;
+  /** Your own words on why you rejected it, typed on the Reject screen. */
+  note?: string | null;
   /** The marked-up proof copy (its key). */
   proof: string | null;
   crops: Record<string, CropRec>;

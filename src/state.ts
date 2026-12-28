@@ -57,6 +57,7 @@ function readRec(raw: unknown): PhotoRec | null {
     marks: isThing(raw.marks) ? (raw.marks as Marks) : null,
     verdict: raw.verdict === 'memory' || raw.verdict === 'reject' ? raw.verdict : null,
     reason: typeof raw.reason === 'string' ? raw.reason : null,
+    note: typeof raw.note === 'string' && raw.note.trim() ? raw.note : null,
     proof: typeof raw.proof === 'string' ? raw.proof : null,
     crops: isThing(raw.crops) ? raw.crops : {},
     skip: strings(raw.skip),

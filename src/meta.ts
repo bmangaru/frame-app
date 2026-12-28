@@ -17,8 +17,9 @@ export function cropKeywords(o: { size: string; view: Marks['view'] | null; boat
   return dedupe(['Frame', o.size, 'Wallpaper', o.view === 'front' ? 'Front view' : o.view === 'side' ? 'Side view' : null, o.boat ? 'Boat' : null, o.look ? LOOK[o.look.profile] : null, o.derived ? 'Made from iPad crop' : null]);
 }
 
-export function proofCaption(o: { t: number; reason: string }): string {
-  return `Frame · Rejected · ${o.reason} · ${stampText(o.t, false)}`;
+export function proofCaption(o: { t: number; reason: string; note?: string | null }): string {
+  const note = o.note?.trim();
+  return `Frame · Rejected · ${note ? `${note} · ` : ''}${o.reason} · ${stampText(o.t, false)}`;
 }
 
 export const proofKeywords = (): string[] => ['Frame', 'Rejected', 'Proof'];

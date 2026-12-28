@@ -53,14 +53,28 @@ test('sizes: built-in ones always come back, your changes to them stay, your own
   const mine = newSize('Four three', parseSize('4:3')!, 'c1');
   const saved = [mine, { ...BUILT_IN[0], name: 'Phone', hidden: true, w: 1 }, BUILT_IN[1]];
   const healed = healSizes(saved);
-  assert.deepEqual(healed.map((s) => s.id), ['c1', 'vertical', 'ipad', 'desktop', 'widget', 'square']);
+  assert.deepEqual(
+    healed.map((s) => s.id),
+    ['c1', 'vertical', 'ipad', 'desktop', 'widget', 'square'],
+  );
   const v = healed.find((s) => s.id === 'vertical')!;
   assert.equal(v.name, 'Phone');
   assert.equal(v.hidden, true);
   assert.equal(v.w, 1320);
-  assert.deepEqual(healSizes(null).map((s) => s.id), BUILT_IN.map((s) => s.id));
-  assert.deepEqual(moveSize(healed, 'c1', 1).map((s) => s.id).slice(0, 2), ['vertical', 'c1']);
-  assert.deepEqual(pickable(healed).map((s) => s.id), ['c1', 'ipad', 'widget', 'square']);
+  assert.deepEqual(
+    healSizes(null).map((s) => s.id),
+    BUILT_IN.map((s) => s.id),
+  );
+  assert.deepEqual(
+    moveSize(healed, 'c1', 1)
+      .map((s) => s.id)
+      .slice(0, 2),
+    ['vertical', 'c1'],
+  );
+  assert.deepEqual(
+    pickable(healed).map((s) => s.id),
+    ['c1', 'ipad', 'widget', 'square'],
+  );
 });
 
 test('crop: the biggest Vertical box on a landscape photo is full height', () => {
@@ -103,18 +117,44 @@ test('crop: Desktop from the iPad crop is the same height and middle, widened to
 });
 
 test('crop: the car lands on its corner target, or low center keeps the height', () => {
-  const m = marks({ view: 'front', car: [[0.7, 0.75], [0.86, 0.75], [0.78, 0.77]], place: 'right' });
+  const m = marks({
+    view: 'front',
+    car: [
+      [0.7, 0.75],
+      [0.86, 0.75],
+      [0.78, 0.77],
+    ],
+    place: 'right',
+  });
   const r = placeOnCar(rectAt(P, 2360 / 1640, 1.5, [0.5, 0.5]), m);
   const off = offTarget(r, m)!;
   near(off[0], 0, 1e-9);
   near(off[1], 0, 1e-9);
-  const side = marks({ view: 'side', car: [[0.3, 0.6], [0.5, 0.62]], place: 'center' });
+  const side = marks({
+    view: 'side',
+    car: [
+      [0.3, 0.6],
+      [0.5, 0.62],
+    ],
+    place: 'center',
+  });
   const start = rectAt(P, 1, 1.4, [0.5, 0.4]);
   const c = placeOnCar(start, side);
   near(c[1], start[1]);
   near(offTarget(c, side)![0], 0);
   // The car right at the edge: the crop stops at the photo's edge.
-  const edge = placeOnCar(fullRect(P, 1), marks({ view: 'front', car: [[0.95, 0.9], [0.99, 0.9], [0.97, 0.9]], place: 'left' }));
+  const edge = placeOnCar(
+    fullRect(P, 1),
+    marks({
+      view: 'front',
+      car: [
+        [0.95, 0.9],
+        [0.99, 0.9],
+        [0.97, 0.9],
+      ],
+      place: 'left',
+    }),
+  );
   near(edge[0] + edge[2], 1);
   assert.deepEqual(startRect(P, S.sizes[0], null), fullRect(P, S.sizes[0].ratio));
 });
@@ -122,7 +162,19 @@ test('crop: the car lands on its corner target, or low center keeps the height',
 // ---------------- Checks ----------------
 
 /** Brian's 20 river shots: the ship is 12–15% wide in shots 1–10 and about 4% in 11–20. */
-const front = (boatW: number, badge = 0.78): Marks => marks({ view: 'front', car: [[0.7, 0.75], [0.86, 0.75], [badge, 0.77]], boat: [[0.1, 0.5], [0.1 + boatW / 100, 0.5]] });
+const front = (boatW: number, badge = 0.78): Marks =>
+  marks({
+    view: 'front',
+    car: [
+      [0.7, 0.75],
+      [0.86, 0.75],
+      [badge, 0.77],
+    ],
+    boat: [
+      [0.1, 0.5],
+      [0.1 + boatW / 100, 0.5],
+    ],
+  });
 
 test('checks: boat distance from the 20 river shots', () => {
   assert.equal(boatZone(14.8, 7), 'close');
@@ -149,14 +201,33 @@ test('checks: car angle', () => {
   // The car sits in the corner (middle at 0.78, more than 0.25 off center), so it gets 2% extra.
   assert.equal(f.limit, 5);
   assert.match(f.text, /you were a bit to the right/);
-  const centered = marks({ view: 'front', car: [[0.42, 0.7], [0.58, 0.7], [0.507, 0.72]] });
+  const centered = marks({
+    view: 'front',
+    car: [
+      [0.42, 0.7],
+      [0.58, 0.7],
+      [0.507, 0.72],
+    ],
+  });
   const c = assess(centered, S).find((x) => x.kind === 'carTurn')!;
   assert.equal(c.limit, 3);
   assert.equal(c.bad, true);
 });
 
 test('checks: boat lined up with the car on side views', () => {
-  const side = (bx: number) => marks({ view: 'side', car: [[0.3, 0.7], [0.7, 0.7]], boat: [[bx - 0.05, 0.4], [bx + 0.05, 0.4]], place: 'center' });
+  const side = (bx: number) =>
+    marks({
+      view: 'side',
+      car: [
+        [0.3, 0.7],
+        [0.7, 0.7],
+      ],
+      boat: [
+        [bx - 0.05, 0.4],
+        [bx + 0.05, 0.4],
+      ],
+      place: 'center',
+    });
   const off = assess(side(0.568), S)[0];
   assert.equal(off.kind, 'boatOff');
   assert.equal(off.bad, true);
@@ -166,7 +237,10 @@ test('checks: boat lined up with the car on side views', () => {
   assert.equal(rejectReason(side(0.568), S), 'Boat off center · 6.8% right, limit 5%');
   assert.equal(rejectReason(null, S), 'Rejected by hand');
   // Side views don't get the front-view checks, and front views don't get the side one.
-  assert.deepEqual(assess(front(12), S).map((f) => f.kind), ['boatFar', 'carTurn']);
+  assert.deepEqual(
+    assess(front(12), S).map((f) => f.kind),
+    ['boatFar', 'carTurn'],
+  );
 });
 
 test('checks: tags and the best shot of a session', () => {
@@ -186,7 +260,10 @@ test('sessions: a 10-minute gap or a new spot starts a new shoot; newest first',
   const b = [photo(3, { t: T0 + 30 * MIN }), photo(4, { t: T0 + 31 * MIN })];
   const c = [photo(5, { t: T0 + 33 * MIN, lat: 41.8 })];
   const s = groupSessions([...c, ...a, ...b]);
-  assert.deepEqual(s.map((x) => x.photos.map((p) => p.key)), [['k5'], ['k3', 'k4'], ['k0', 'k1', 'k2']]);
+  assert.deepEqual(
+    s.map((x) => x.photos.map((p) => p.key)),
+    [['k5'], ['k3', 'k4'], ['k0', 'k1', 'k2']],
+  );
   assert.equal(s[2].id, 'k0');
   // No location: time alone decides.
   assert.equal(groupSessions([photo(0, { lat: null, lon: null }), photo(1, { lat: 10, lon: 10 })]).length, 1);
@@ -203,16 +280,38 @@ test('sessions: titles', () => {
 
 test('tracking: marks become boxes and come back', () => {
   const aspect = 4032 / 2268;
-  const b = boxOf('boat', [[0.1, 0.5], [0.25, 0.5]], aspect)!;
+  const b = boxOf(
+    'boat',
+    [
+      [0.1, 0.5],
+      [0.25, 0.5],
+    ],
+    aspect,
+  )!;
   near(b[0], 0.1);
   near(b[2], 0.15);
   near(b[3], 0.15 * aspect * 0.35);
   near(b[1] + b[3] / 2, 0.5);
   assert.equal(boxOf('boat', [[0.1, 0.5]], aspect), null);
-  const moved = movePoints([[0.1, 0.5], [0.25, 0.5]], b, [b[0] + 0.2, b[1], b[2] / 2, b[3] / 2]);
+  const moved = movePoints(
+    [
+      [0.1, 0.5],
+      [0.25, 0.5],
+    ],
+    b,
+    [b[0] + 0.2, b[1], b[2] / 2, b[3] / 2],
+  );
   rectNear(moved[0], [0.3, b[1] + b[3] / 4]);
   rectNear(moved[1], [0.375, b[1] + b[3] / 4]);
-  const f = boxOf('front', [[0.7, 0.75], [0.86, 0.75], [0.78, 0.77]], aspect)!;
+  const f = boxOf(
+    'front',
+    [
+      [0.7, 0.75],
+      [0.86, 0.75],
+      [0.78, 0.77],
+    ],
+    aspect,
+  )!;
   assert.ok(f[0] < 0.7 && f[0] + f[2] > 0.86 && f[1] < 0.75 && f[1] + f[3] > 0.77);
 });
 
@@ -221,7 +320,14 @@ test('tracking: runs go forward from each photo you marked, and backward from th
   const m = front(12);
   const recs: Record<string, PhotoRec> = { k2: rec(m), k4: rec(m) };
   const jobs = trackJobs(session, recs);
-  assert.deepEqual(jobs.map((j) => j.keys), [['k2', 'k3'], ['k2', 'k1', 'k0'], ['k4', 'k5']]);
+  assert.deepEqual(
+    jobs.map((j) => j.keys),
+    [
+      ['k2', 'k3'],
+      ['k2', 'k1', 'k0'],
+      ['k4', 'k5'],
+    ],
+  );
   assert.ok(jobs[0].car && jobs[0].boat);
   assert.deepEqual(trackJobs(session, {}), []);
 });
@@ -229,7 +335,10 @@ test('tracking: runs go forward from each photo you marked, and backward from th
 test('tracking: found boxes move the marks; lost ones keep them and say so; your own marks never change', () => {
   const m = front(12);
   const recs: Record<string, PhotoRec> = { k0: rec(m), k3: rec(front(14)) };
-  const job = trackJobs([0, 1, 2, 3].map((i) => photo(i)), recs)[0];
+  const job = trackJobs(
+    [0, 1, 2, 3].map((i) => photo(i)),
+    recs,
+  )[0];
   assert.deepEqual(job.keys, ['k0', 'k1', 'k2']);
   const carB = job.car!;
   const boatB = job.boat!;
@@ -262,11 +371,26 @@ test('stamp: text, spot and size', () => {
 
 test('stamp: finding a photo by what the stamp says', () => {
   const shots = [photo(0, { t: new Date(2025, 9, 19, 14, 14, 5).getTime() }), photo(1, { t: new Date(2025, 9, 19, 14, 20).getTime() }), photo(2, { t: new Date(2024, 9, 19, 9, 0).getTime() })];
-  assert.deepEqual(findByStamp('Oct 19, 2025', shots).map((p) => p.key), ['k1', 'k0']);
-  assert.deepEqual(findByStamp('oct 19 2025 · 2:14 PM', shots).map((p) => p.key), ['k0']);
-  assert.deepEqual(findByStamp('10/19/2025', shots).map((p) => p.key), ['k1', 'k0']);
-  assert.deepEqual(findByStamp('2024-10-19', shots).map((p) => p.key), ['k2']);
-  assert.deepEqual(findByStamp('October 19', shots).map((p) => p.key), ['k1', 'k0', 'k2']);
+  assert.deepEqual(
+    findByStamp('Oct 19, 2025', shots).map((p) => p.key),
+    ['k1', 'k0'],
+  );
+  assert.deepEqual(
+    findByStamp('oct 19 2025 · 2:14 PM', shots).map((p) => p.key),
+    ['k0'],
+  );
+  assert.deepEqual(
+    findByStamp('10/19/2025', shots).map((p) => p.key),
+    ['k1', 'k0'],
+  );
+  assert.deepEqual(
+    findByStamp('2024-10-19', shots).map((p) => p.key),
+    ['k2'],
+  );
+  assert.deepEqual(
+    findByStamp('October 19', shots).map((p) => p.key),
+    ['k1', 'k0', 'k2'],
+  );
   assert.deepEqual(findByStamp('nonsense', shots), []);
 });
 
@@ -286,13 +410,38 @@ test('proof: lines and labels for each reason', () => {
   const far = proofShapes(front(4), S, aspect);
   assert.ok(far.some((s) => s.kind === 'box'));
   assert.ok(far.some((s) => s.kind === 'label' && s.text === 'BOAT TOO FAR · 4% WIDE · LIMIT 7%'));
-  const side = marks({ view: 'side', car: [[0.3, 0.7], [0.7, 0.7]], boat: [[0.518, 0.4], [0.618, 0.4]], place: 'center' });
+  const side = marks({
+    view: 'side',
+    car: [
+      [0.3, 0.7],
+      [0.7, 0.7],
+    ],
+    boat: [
+      [0.518, 0.4],
+      [0.618, 0.4],
+    ],
+    place: 'center',
+  });
   const off = proofShapes(side, S, aspect);
   assert.equal(off.filter((s) => s.kind === 'line').length, 3);
   assert.ok(off.some((s) => s.kind === 'label' && s.text.startsWith('BOAT OFF CENTER · 6.8% RIGHT')));
-  const turned = proofShapes(marks({ view: 'front', car: [[0.42, 0.7], [0.58, 0.7], [0.52, 0.72]] }), S, aspect);
+  const turned = proofShapes(
+    marks({
+      view: 'front',
+      car: [
+        [0.42, 0.7],
+        [0.58, 0.7],
+        [0.52, 0.72],
+      ],
+    }),
+    S,
+    aspect,
+  );
   assert.ok(turned.some((s) => s.kind === 'label' && s.text.startsWith('CAR TURNED')));
-  assert.deepEqual(proofShapes(null, S, aspect).map((s) => s.kind === 'label' && s.text), ['REJECTED']);
+  assert.deepEqual(
+    proofShapes(null, S, aspect).map((s) => s.kind === 'label' && s.text),
+    ['REJECTED'],
+  );
 });
 
 // ---------------- iCloud state ----------------
@@ -397,4 +546,13 @@ test('stamp: on a widget the corner date sits inside the rounded corner', () => 
   assert.ok((1 - widget.at[0]) * 2280 >= r, 'right edge clear of the curve');
   assert.ok(widget.at[1] < plain.at[1]);
   assert.equal(spotOf('bm', 2280, 1154, true)!.align, 'center');
+});
+
+test('a reject note goes in the proof caption and survives a read', () => {
+  const c = proofCaption({ t: Date.UTC(2026, 11, 20, 15), reason: 'Rejected', note: '  Glare on the hood ' });
+  assert.ok(c.startsWith('Frame · Rejected · Glare on the hood · Rejected'));
+  assert.ok(!proofCaption({ t: 0, reason: 'Rejected', note: '  ' }).includes('·  ·'));
+  const s = readState({ ...emptyState(), photos: { a: { ...emptyRec(), verdict: 'reject', note: 'Glare' }, b: { ...emptyRec(), note: '   ' } } })!;
+  assert.equal(s.photos.a.note, 'Glare');
+  assert.equal(s.photos.b.note, null);
 });

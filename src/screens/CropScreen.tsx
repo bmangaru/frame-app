@@ -425,7 +425,26 @@ export default function CropScreen({ go }: { go: Go }) {
       </Pressable>
     </View>
   ) : (
-    <Checks marks={marks} flags={flags} tracking={tracking} reason={rec.reason} verdict={rec.verdict} />
+    <View style={{ gap: 10 }}>
+      {rec.verdict === 'reject' && rec.note ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Edit why you rejected it"
+          onPress={() => go.page({ name: 'reject', key: p.key })}
+          style={[st.card, { flexDirection: 'row', gap: 10, alignItems: 'flex-start', backgroundColor: C.redDeep }]}
+        >
+          <Ionicons name="chatbox-ellipses-outline" size={18} color={C.red} />
+          <Text style={{ color: C.text, fontSize: 14, lineHeight: 20, flex: 1 }}>{rec.note}</Text>
+          <Ionicons name="create-outline" size={16} color={C.sub} />
+        </Pressable>
+      ) : rec.verdict === 'reject' ? (
+        <Pressable accessibilityRole="button" onPress={() => go.page({ name: 'reject', key: p.key })} hitSlop={6} style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+          <Ionicons name="add-circle-outline" size={16} color={C.red} />
+          <Text style={{ color: C.red, fontSize: 14, fontWeight: '600' }}>Add a note on why you rejected it</Text>
+        </Pressable>
+      ) : null}
+      <Checks marks={marks} flags={flags} tracking={tracking} reason={rec.reason} verdict={rec.verdict} />
+    </View>
   );
 
   const markBar = <MarkBar view={view} onView={changeView} onMark={startMark} marks={marks} marking={marking} onClear={() => f.mark(p, null)} />;

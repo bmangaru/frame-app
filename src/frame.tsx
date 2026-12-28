@@ -69,7 +69,9 @@ type Ctx = {
   setPlace: (p: PhotoInfo, place: Place) => void;
   keep: (p: PhotoInfo) => Promise<void>;
   memory: (p: PhotoInfo) => Promise<void>;
-  reject: (p: PhotoInfo) => Promise<void>;
+  reject: (p: PhotoInfo, note?: string) => Promise<void>;
+  /** Change the note on a photo you already rejected. */
+  setNote: (p: PhotoInfo, note: string) => void;
   saveCrop: (p: PhotoInfo, size: Size, rect: Rect, o: { stampAt: Pt | null; look: boolean }) => Promise<void>;
   removeCrop: (p: PhotoInfo, size: Size) => Promise<void>;
   skipSize: (p: PhotoInfo, size: Size, skip: boolean) => void;
@@ -410,10 +412,13 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
     [keep, setState, say],
   );
 
+  const setNote = useCallback((p: PhotoInfo, note: string) => setState((s) => patchPhoto(s, p.key, { note: note.trim() || null }, Date.now())), [setState]);
+
   const reject = useCallback(
-    async (p: PhotoInfo) => {
+    async (p: PhotoInfo, note?: string) => {
       if (!Native) return;
       const st = stateRef.current;
+      const why = note?.trim() || null;
       if (st.photos[p.key]?.verdict === 'memory') await keep(p);
       const m = st.photos[p.key]?.marks ?? null;
       const reason = rejectReason(m, st.settings);
@@ -427,13 +432,13 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
             rect: null,
             shapes: proofShapes(m, st.settings, p.w / p.h),
             keepPlace: st.settings.keepPlace,
-            caption: proofCaption({ t: p.t, reason }),
+            caption: proofCaption({ t: p.t, reason, note: why }),
             keywords: proofKeywords(),
             album: 'Rejected',
             suffix: proofSuffix,
           }),
         );
-        setState((s) => addMade(patchPhoto(s, p.key, { verdict: 'reject', reason, proof: saved.key }, Date.now()), [saved.key]));
+        setState((s) => addMade(patchPhoto(s, p.key, { verdict: 'reject', reason, note: why, proof: saved.key }, Date.now()), [saved.key]));
         haptic.thud();
       } catch (e) {
         say(`Couldn't reject it: ${e instanceof Error ? e.message : 'something went wrong'}`);
@@ -745,6 +750,7 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
     keep,
     memory,
     reject,
+    setNote,
     saveCrop,
     removeCrop,
     skipSize,
