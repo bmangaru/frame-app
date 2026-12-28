@@ -23,8 +23,8 @@ export default function RejectScreen({ photoKey, go }: { photoKey: string; go: G
   const go2 = (trash: boolean) => {
     go.back();
     f.reject(p, note, trash);
-    // Crop moves on to the next photo, like Memory.
-    if (f.workPhotos.some((x) => x.key === p.key)) f.next(f.lastSize ?? undefined);
+    // Crop steps to the very next photo, like Memory (not the next one missing a size).
+    if (f.workPhotos.some((x) => x.key === p.key)) f.next();
   };
   const m = f.rec(p.key).marks;
   const flags = assess(m, f.settings);

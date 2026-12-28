@@ -737,7 +737,8 @@ export default function CropScreen({ go }: { go: Go }) {
         onPress={async () => {
           const was = rec.verdict;
           await f.memory(p);
-          if (was !== 'memory') f.next(size.id);
+          // Memory and Reject just step to the very next photo, so you see what's next in line.
+          if (was !== 'memory') f.next();
         }}
       />
       <Big label={saved && !rects[size.id] ? `${size.name} ✓` : `Save ${size.name}`} icon="checkmark" fg={C.bg} bg={ACCENT} onPress={save} strong grow={1.5} />
