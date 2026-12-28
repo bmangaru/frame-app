@@ -69,7 +69,8 @@ type Ctx = {
   setPlace: (p: PhotoInfo, place: Place) => void;
   keep: (p: PhotoInfo) => Promise<void>;
   memory: (p: PhotoInfo) => Promise<void>;
-  reject: (p: PhotoInfo, note?: string) => Promise<void>;
+  /** Reject a photo. With `trash`, it goes straight to Photos' Recently Deleted instead of the Rejected album. */
+  reject: (p: PhotoInfo, note?: string, trash?: boolean) => Promise<void>;
   /** Change the note on a photo you already rejected. */
   setNote: (p: PhotoInfo, note: string) => void;
   saveCrop: (p: PhotoInfo, size: Size, rect: Rect, o: { stampAt: Pt | null; look: boolean }) => Promise<void>;
@@ -415,17 +416,33 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
   const setNote = useCallback((p: PhotoInfo, note: string) => setState((s) => patchPhoto(s, p.key, { note: note.trim() || null }, Date.now())), [setState]);
 
   const reject = useCallback(
-    async (p: PhotoInfo, note?: string) => {
+    async (p: PhotoInfo, note?: string, trash?: boolean) => {
       if (!Native) return;
       const st = stateRef.current;
       const why = note?.trim() || null;
       if (st.photos[p.key]?.verdict === 'memory') await keep(p);
       const m = st.photos[p.key]?.marks ?? null;
       const reason = rejectReason(m, st.settings);
-      setBusy('Saving the proof copy…');
+      if (trash) {
+        // iOS asks "Allow Frame to delete this photo?". If you say no, it's rejected the usual way instead.
+        const ok = await Native.deletePhotos([p.id]).catch(() => false);
+        if (ok) {
+          setState((s) => markGone(patchPhoto(s, p.key, { verdict: 'reject', reason, note: why, proof: null }, Date.now()), [p.key]));
+          haptic.thud();
+          say('Moved to Recently Deleted. You can get it back for 30 days.');
+          refresh();
+          return;
+        }
+      }
+      setBusy(st.settings.proofCopy ? 'Saving the proof copy…' : 'Rejecting…');
       try {
         // The original goes in first, so its proof lands right after it in the album.
         await Native.addToAlbum('Rejected', [p.id]);
+        if (!st.settings.proofCopy) {
+          setState((s) => patchPhoto(s, p.key, { verdict: 'reject', reason, note: why, proof: null }, Date.now()));
+          haptic.thud();
+          return;
+        }
         const saved = await Native.render(
           JSON.stringify({
             id: p.id,
@@ -446,7 +463,7 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
         setBusy(null);
       }
     },
-    [keep, setState, say],
+    [keep, setState, say, refresh],
   );
 
   // ---------------- Crops ----------------

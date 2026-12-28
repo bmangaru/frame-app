@@ -112,6 +112,8 @@ export type Settings = {
   stamp: { on: boolean; time: boolean };
   keepPlace: boolean;
   /** What Save does next: stay on the photo, go to the next size, or the next photo that needs this size. */
+  /** Save a marked-up proof copy next to a rejected photo. Off: the proof showed up in your Photos timeline. */
+  proofCopy?: boolean;
   afterSave?: 'stay' | 'size' | 'photo';
   /** One-time changes already made (so they happen once, on whichever device opens first). */
   migrated?: string[];

@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
-import { KeyboardAvoidingView, ScrollView, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { KeyboardAvoidingView, Pressable, ScrollView, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { Go } from '../../App';
 import { assess } from '../checks';
@@ -19,6 +19,13 @@ export default function RejectScreen({ photoKey, go }: { photoKey: string; go: G
   const done = p ? f.rec(p.key).verdict === 'reject' : false;
   const [note, setNote] = useState(() => (p ? (f.rec(p.key).note ?? '') : ''));
   if (!p) return null;
+  const proof = !!f.settings.proofCopy;
+  const go2 = (trash: boolean) => {
+    go.back();
+    f.reject(p, note, trash);
+    // Crop moves on to the next photo, like Memory.
+    if (f.workPhotos.some((x) => x.key === p.key)) f.next(f.lastSize ?? undefined);
+  };
   const m = f.rec(p.key).marks;
   const flags = assess(m, f.settings);
   const bad = flags.filter((x) => x.bad);
@@ -39,7 +46,7 @@ export default function RejectScreen({ photoKey, go }: { photoKey: string; go: G
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16, alignItems: 'center' }}>
           <View style={{ width: '100%', maxWidth: 720, gap: 4 }}>
-            <Text style={{ color: C.sub, fontSize: 12, fontWeight: '600', letterSpacing: 0.8 }}>PROOF COPY · SAVED WITH THE REJECT</Text>
+            <Text style={{ color: C.sub, fontSize: 12, fontWeight: '600', letterSpacing: 0.8 }}>{proof ? 'PROOF COPY · SAVED WITH THE REJECT' : 'WHAT FRAME MARKED'}</Text>
             <Text style={{ color: C.text, fontSize: 28, fontWeight: '800' }}>{title}</Text>
           </View>
           <View style={{ width: w, height: h, borderRadius: 12, overflow: 'hidden' }}>
@@ -57,7 +64,7 @@ export default function RejectScreen({ photoKey, go }: { photoKey: string; go: G
                   </View>
                 ))
               ) : (
-                <Text style={{ color: C.sub, fontSize: 15, paddingVertical: 14, lineHeight: 21 }}>Nothing marked on this photo, so the proof copy just says Rejected. Mark the car and boat in Crop to have Frame measure it.</Text>
+                <Text style={{ color: C.sub, fontSize: 15, paddingVertical: 14, lineHeight: 21 }}>Nothing marked on this photo. Mark the car and boat in Crop to have Frame measure it.</Text>
               )}
             </View>
             <Text style={{ color: C.sub, fontSize: 11, fontWeight: '700', letterSpacing: 0.8, marginTop: 6 }}>YOUR NOTE</Text>
@@ -70,11 +77,21 @@ export default function RejectScreen({ photoKey, go }: { photoKey: string; go: G
               maxLength={500}
               style={{ backgroundColor: C.card, color: C.text, borderRadius: 18, padding: 16, paddingTop: 14, fontSize: 15, lineHeight: 21, minHeight: 96, textAlignVertical: 'top' }}
             />
-            <Text style={{ color: C.sub, fontSize: 12, lineHeight: 17 }}>Saved with the photo and in the proof copy's caption in Photos, so you'll see it when you clean up.</Text>
+            <Text style={{ color: C.sub, fontSize: 12, lineHeight: 17 }}>
+              {proof ? "Saved with the photo in Frame and in the proof copy's caption in Photos." : 'Saved with the photo in Frame. You see it on this photo in Crop (Rejected filter on the Start screen).'}
+            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 10 }}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ color: C.text, fontSize: 15, fontWeight: '600' }}>Save a proof copy</Text>
+                <Text style={{ color: C.sub, fontSize: 12, lineHeight: 17 }}>A marked-up copy next to the original. It also shows in your Photos timeline.</Text>
+              </View>
+              <Switch value={proof} onValueChange={(v) => f.setSettings({ proofCopy: v })} trackColor={{ true: C.red }} />
+            </View>
             <View style={{ flexDirection: 'row', gap: 10, backgroundColor: C.redDeep, borderRadius: 16, padding: 14 }}>
               <Ionicons name="albums-outline" size={18} color={C.red} />
               <Text style={{ color: C.text, fontSize: 14, lineHeight: 20, flex: 1 }}>
-                The original and this marked copy both go to <Text style={{ fontWeight: '700' }}>Rejected</Text>, side by side. Nothing is deleted until you tap Clean up.
+                <Text style={{ fontWeight: '700' }}>Reject</Text> puts it in the Rejected album{proof ? ' with its proof copy' : ''}; nothing is deleted until you tap Clean up. <Text style={{ fontWeight: '700' }}>Delete</Text> sends it
+                straight to Recently Deleted in Photos (30 days to get it back).
               </Text>
             </View>
           </View>
@@ -92,16 +109,16 @@ export default function RejectScreen({ photoKey, go }: { photoKey: string; go: G
           ) : (
             <>
               <Button label="Keep it" kind="secondary" onPress={go.back} style={{ flex: 1 }} />
-              <Button
-                label="Reject"
-                onPress={() => {
-                  go.back();
-                  f.reject(p, note);
-                  // Crop moves on to the next photo, like Memory.
-                  if (f.workPhotos.some((x) => x.key === p.key)) f.next(f.lastSize ?? undefined);
-                }}
-                style={{ flex: 1, backgroundColor: C.red }}
-              />
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Delete: move to Recently Deleted in Photos"
+                onPress={() => go2(true)}
+                style={({ pressed }) => ({ flex: 1, height: 54, borderRadius: 16, borderWidth: 2, borderColor: C.red, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, opacity: pressed ? 0.7 : 1 })}
+              >
+                <Ionicons name="trash-outline" size={18} color={C.red} />
+                <Text style={{ color: C.red, fontSize: 17, fontWeight: '700' }}>Delete</Text>
+              </Pressable>
+              <Button label="Reject" onPress={() => go2(false)} style={{ flex: 1, backgroundColor: C.red }} />
             </>
           )}
         </View>
