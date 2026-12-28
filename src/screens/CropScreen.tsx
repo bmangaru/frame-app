@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { FlatList, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, { type SharedValue, useAnimatedReaction, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -66,6 +66,8 @@ export default function CropScreen({ go }: { go: Go }) {
   const sizes = pickable(f.settings.sizes);
   const rec = f.rec(p?.key ?? '');
   const [sid, setSid] = useState<string | undefined>(f.lastSize ?? undefined);
+  // The strip photo whose crops list is open.
+  const [tagsAt, setTagsAt] = useState<number | null>(null);
   const [rects, setRects] = useState<Record<string, Rect>>({});
   const [stamps, setStamps] = useState<Record<string, Pt | null>>({});
   const [look, setLook] = useState(f.settings.look.on);
@@ -701,7 +703,20 @@ export default function CropScreen({ go }: { go: Go }) {
           <Text style={{ color: f.onlyMissing ? ACCENT : C.faint, fontSize: 12, fontWeight: '700' }}>{f.onlyMissing ? `Next: only missing ${size.name}` : 'Next: every photo'}</Text>
         </Pressable>
       </View>
-      <Strip list={list} index={i} onIndex={f.setWorkIndex} big={wide} sizeId={size.id} />
+      <Strip list={list} index={i} onIndex={f.setWorkIndex} big={wide} sizeId={size.id} onTags={setTagsAt} />
+      <CropsSheet
+        photo={tagsAt != null ? (list[tagsAt] ?? null) : null}
+        onClose={() => setTagsAt(null)}
+        onOpen={(id) => {
+          const k = tagsAt;
+          setTagsAt(null);
+          if (k == null) return;
+          haptic.tick();
+          f.setLastSize(id);
+          if (k === i) setSid(id);
+          else f.setWorkIndex(k);
+        }}
+      />
     </View>
   );
 
@@ -909,8 +924,14 @@ function Preview({ photo, size, rect, lockscreen, stamp, onClose }: { photo: Pho
  * The photos you're working through. Tap one to jump to it. Dots: red rejected, purple memory, green cropped.
  * Only the ones near you are drawn, so a 1,000-photo album opens quickly.
  */
-function Strip({ list, index, onIndex, big, sizeId }: { list: PhotoInfo[]; index: number; onIndex: (n: number) => void; big: boolean; sizeId: string }) {
+/** Each size's tag color in the strip, by its place in your list of sizes. */
+const TAG_COLORS = ['#6FD6C6', '#7AA7FF', '#FFB86B', '#C792EA', '#FF7AB6', '#B6F36B', '#FFE14D', '#7AD7FF'];
+/** A short tag for a size: short names stay ("iPad"), longer ones become their first letter ("W"). */
+const tagOf = (name: string) => (name.length <= 4 ? name : name[0].toUpperCase());
+
+function Strip({ list, index, onIndex, big, sizeId, onTags }: { list: PhotoInfo[]; index: number; onIndex: (n: number) => void; big: boolean; sizeId: string; onTags: (k: number) => void }) {
   const f = useFrame();
+  const all = f.settings.sizes.filter((x) => !x.hidden);
   const ref = useRef<FlatList<PhotoInfo>>(null);
   const w = big ? 120 : 60;
   const h = big ? 80 : 44;
@@ -949,11 +970,101 @@ function Strip({ list, index, onIndex, big, sizeId }: { list: PhotoInfo[]; index
           >
             <Photo assetId={q.id} maxPx={big ? 300 : 160} style={{ width: '100%', height: '100%' }} />
             {dot ? <View style={{ position: 'absolute', right: 4, top: 4, width: 10, height: 10, borderRadius: 5, backgroundColor: dot }} /> : null}
+            {(() => {
+              // The Cropped tag: which sizes this photo has. Tap it to see them all.
+              const made = all.map((x, n) => ({ x, n })).filter(({ x }) => !!r.crops[x.id]);
+              if (!made.length) return null;
+              const shown = big ? made.slice(0, 3) : [];
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Cropped for ${made.map(({ x }) => x.name).join(', ')}. See crops`}
+                  hitSlop={6}
+                  onPress={() => {
+                    haptic.tap();
+                    onTags(k);
+                  }}
+                  style={{ position: 'absolute', left: 3, bottom: 3, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(10,12,16,0.82)', borderRadius: 7, paddingHorizontal: 4, paddingVertical: 2 }}
+                >
+                  <Ionicons name="crop" size={big ? 11 : 10} color={C.text} />
+                  {big ? (
+                    <>
+                      {shown.map(({ x, n }) => (
+                        <Text key={x.id} style={{ color: '#0A0C10', backgroundColor: TAG_COLORS[n % TAG_COLORS.length], fontSize: 9, fontWeight: '800', paddingHorizontal: 3, borderRadius: 4, overflow: 'hidden' }}>
+                          {tagOf(x.name)}
+                        </Text>
+                      ))}
+                      {made.length > shown.length ? <Text style={{ color: C.text, fontSize: 9, fontWeight: '700' }}>+{made.length - shown.length}</Text> : null}
+                    </>
+                  ) : (
+                    <Text style={{ color: C.text, fontSize: 9, fontWeight: '800' }}>{made.length}</Text>
+                  )}
+                </Pressable>
+              );
+            })()}
           </Pressable>
         );
       }}
       extraData={[index, f.state.photos, sizeId]}
     />
+  );
+}
+
+/** The crops on one photo: every size, whether it has one and when, and a tap to open it there. */
+function CropsSheet({ photo, onClose, onOpen }: { photo: PhotoInfo | null; onClose: () => void; onOpen: (sizeId: string) => void }) {
+  const f = useFrame();
+  if (!photo) return null;
+  const r = f.rec(photo.key);
+  const all = f.settings.sizes.filter((x) => !x.hidden);
+  const when = (t: number) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const count = all.filter((x) => r.crops[x.id]).length;
+  return (
+    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+      <Pressable accessibilityLabel="Close" onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+        <Pressable onPress={() => {}} style={{ width: '100%', maxWidth: 440, backgroundColor: C.bg, borderRadius: 22, padding: 16, gap: 12 }}>
+          <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+            <View style={{ width: 64, height: 44, borderRadius: 8, overflow: 'hidden' }}>
+              <Photo assetId={photo.id} maxPx={200} style={{ width: '100%', height: '100%' }} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: C.text, fontSize: 18, fontWeight: '800' }}>Crops on this photo</Text>
+              <Text style={{ color: C.sub, fontSize: 13 }}>
+                {count} of {all.length} sizes
+              </Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={10}>
+              <Ionicons name="close" size={24} color={C.sub} />
+            </Pressable>
+          </View>
+          <View style={{ backgroundColor: C.card, borderRadius: 16, overflow: 'hidden' }}>
+            {all.map((x, n) => {
+              const c = r.crops[x.id];
+              const skipped = r.skip.includes(x.id);
+              return (
+                <Pressable
+                  key={x.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${x.name}: ${c ? 'cropped' : skipped ? 'skipped' : 'not cropped'}. Open`}
+                  onPress={() => onOpen(x.id)}
+                  style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderTopWidth: n ? 1 : 0, borderTopColor: C.line, opacity: pressed ? 0.7 : 1 })}
+                >
+                  <Text style={{ color: '#0A0C10', backgroundColor: TAG_COLORS[n % TAG_COLORS.length], fontSize: 11, fontWeight: '800', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 5, overflow: 'hidden', opacity: c ? 1 : 0.35 }}>
+                    {tagOf(x.name)}
+                  </Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: c ? C.text : C.sub, fontSize: 15, fontWeight: '600' }}>{x.name}</Text>
+                    <Text style={{ color: C.sub, fontSize: 12 }}>{c ? `Cropped ${when(c.at)}` : skipped ? 'Skipped' : 'Not cropped yet'}</Text>
+                  </View>
+                  <Ionicons name={c ? 'checkmark-circle' : 'ellipse-outline'} size={20} color={c ? C.green : C.line} />
+                  <Ionicons name="chevron-forward" size={16} color={C.sub} />
+                </Pressable>
+              );
+            })}
+          </View>
+          <Text style={{ color: C.sub, fontSize: 12, textAlign: 'center' }}>Tap a size to open this photo on it and check the crop.</Text>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
