@@ -9,7 +9,7 @@ import type { Go } from '../../App';
 import { assess, boatZone, zoneBar, type Flag } from '../checks';
 import Guides from '../components/Guides';
 import Loading, { count } from '../components/Loading';
-import { GROUND, MarksLayer, MEASURE, MIRROR, RIDGE, SPAN } from '../components/Overlays';
+import { GROUND, MarksLayer, MEASURE, RIDGE, SPAN } from '../components/Overlays';
 import Photo from '../components/Photo';
 import { TopBar } from '../components/ui';
 import { useFrame } from '../frame';
@@ -340,6 +340,8 @@ export default function CropScreen({ go }: { go: Go }) {
   const span = marks?.span && marks.span.length >= 2 ? marks.span : null;
   const room = span ? { top: (Math.min(span[0][1], span[1][1]) - rect[1]) / rect[3], bottom: (rect[1] + rect[3] - Math.max(span[0][1], span[1][1])) / rect[3] } : null;
   // Measure: each point's gap to its nearest side edge and its nearest top or bottom edge, in this crop.
+  // The car's spot on the frame. Front shots always show the corner dot, so you can line the car up by eye.
+  const spot: Place | null = view === 'front' ? (marks?.place ?? 'right') : marks && aimOf(marks) ? marks.place : null;
   // Only a point you placed on this photo: older versions carried it along with the car marks.
   const measured = marks?.by !== 'track' && marks?.measure?.length ? marks.measure : null;
   const gapsOf = (r: Rect): Gap[] =>
@@ -734,21 +736,23 @@ export default function CropScreen({ go }: { go: Go }) {
           <Toggle on={false} label="Put the ridge on its line" onPress={() => setRect(clampRect([rect[0], ridgeY - ridgeAt * rect[3], rect[2], rect[3]]))} />
         </View>
       ) : null}
-      {marks && aimOf(marks) ? (
+      {(marks && aimOf(marks)) || view === 'front' ? (
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {PLACES.map((x) => (
             <Pressable
               key={x.id}
               accessibilityRole="button"
-              accessibilityState={{ selected: marks.place === x.id }}
+              accessibilityState={{ selected: spot === x.id }}
               onPress={() => {
                 haptic.tick();
+                // No marks yet (a front shot you line up by eye): just move the dot.
+                if (!marks) return setMarks({ view, car: null, boat: null, place: x.id, by: 'hand', lost: false });
                 f.setPlace(p, x.id);
-                setRect(placeOnCar(rect, { ...marks, place: x.id }));
+                if (aimOf(marks)) setRect(placeOnCar(rect, { ...marks, place: x.id }));
               }}
-              style={[st.tool, marks.place === x.id && { backgroundColor: C.tealDeep }]}
+              style={[st.tool, spot === x.id && { backgroundColor: C.tealDeep }]}
             >
-              <Text style={{ color: marks.place === x.id ? ACCENT : C.text, fontSize: 13, fontWeight: '600' }}>{x.label}</Text>
+              <Text style={{ color: spot === x.id ? ACCENT : C.text, fontSize: 13, fontWeight: '600' }}>{x.label}</Text>
             </Pressable>
           ))}
         </View>
@@ -809,6 +813,7 @@ export default function CropScreen({ go }: { go: Go }) {
       onLive={setLive}
       onLiveY={setLiveY}
       measure={measured}
+      carSpot={spot}
       ridge={groundY != null ? { y: groundY, at: 1 - groundGap, color: GROUND } : ridgeY != null ? { y: ridgeY, at: ridgeAt, color: RIDGE } : null}
       edges={edges}
       peek={peek}
@@ -1276,7 +1281,6 @@ function MarkBar({ view, onView, onMark, marks, marking, onClear }: { view: View
       ['span', 'Top + bottom'],
       ['ground', 'Car bottom'],
       ['measure', 'Measure'],
-      ['mirror', 'Mirror'],
     ] as [MarkKind, string][]
   ).filter(([k]) => (k === 'measure' && marks?.by === 'track' ? false : !!marks?.[k]?.length));
   const seg = (v: ViewKind, label: string) => (
@@ -1359,7 +1363,6 @@ function MarkBar({ view, onView, onMark, marks, marking, onClear }: { view: View
         {tool('span', 'Top + bottom', 'resize-outline', SPAN)}
         {tool('measure', 'Measure', 'resize', MEASURE)}
       </View>
-      {view === 'front' ? <View style={{ flexDirection: 'row', gap: 8 }}>{tool('mirror', 'Mirror: line it up on the corner spot', 'locate-outline', MIRROR)}</View> : null}
     </View>
   );
 }
@@ -1522,6 +1525,7 @@ function Stage({
   edges,
   peek,
   onPeek,
+  carSpot,
   fitTick,
   onLookZ,
   rect,
@@ -1551,6 +1555,8 @@ function Stage({
   /** Holding the photo: guides hidden. */
   peek: boolean;
   onPeek: (on: boolean) => void;
+  /** Where the car's spot shows: the middle line, or the dot on a corner (always on front shots, like the old cropper). */
+  carSpot: Place | null;
   /** Bumped to zoom the marking magnifier back out. */
   fitTick: number;
   /** How far in the marking magnifier is (1 = whole picture). */
@@ -1814,7 +1820,7 @@ function Stage({
   // The date stamp, where it will land in the saved crop (drag it to move it on this photo).
   const spot = stamp ? (stamp.at ? { at: stamp.at, align: 'center' as const } : spotOf(size.stamp, stamp.ow, stamp.oh, size.guide === 'widget')) : null;
   const fontPx = stamp ? (stamp.px * fw) / stamp.ow : 0;
-  const target = aimOf(marks) && marks ? marks.place : null;
+  const target = carSpot;
   return (
     <View style={{ width: areaW, height: areaH, overflow: 'hidden', alignSelf: 'center' }}>
       <GestureDetector gesture={Gesture.Race(Gesture.Simultaneous(pan, pinch, lookPan, lookPinch, hold), tap)}>
@@ -1837,16 +1843,20 @@ function Stage({
                 <View
                   style={{
                     position: 'absolute',
-                    left: (fw - 4) * (target === 'left' ? 1 / 3 : 2 / 3) - 14,
-                    top: (fh - 4) * (2 / 3) - 14,
-                    width: 28,
-                    height: 28,
-                    borderRadius: 14,
-                    borderWidth: 2,
+                    left: (fw - 4) * (target === 'left' ? 1 / 3 : 2 / 3) - 18,
+                    top: (fh - 4) * (2 / 3) - 18,
+                    width: 36,
+                    height: 36,
+                    borderRadius: 18,
+                    borderWidth: 2.5,
                     borderStyle: 'dashed',
                     borderColor: C.orange,
+                    alignItems: 'center',
+                    justifyContent: 'center',
                   }}
-                />
+                >
+                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: C.orange }} />
+                </View>
               ) : null}
               {derived ? (
                 <View

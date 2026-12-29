@@ -149,9 +149,8 @@ export function carMiddle(m: Marks | null): Pt | null {
 }
 export const mid = (a: Pt, b: Pt): Pt => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 
-/** The point that goes on the car's spot: the side mirror on a front shot when you marked one, else the car's middle. */
+/** The point that goes on the car's spot: the car's middle (the badge on a front shot). */
 export function aimOf(m: Marks | null): Pt | null {
-  if (m?.view === 'front' && m.mirror?.length) return m.mirror[0];
   return carMiddle(m);
 }
 

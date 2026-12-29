@@ -26,7 +26,7 @@ export function MarksLayer({ marks, w, h, pending }: { marks: Marks | null; w: n
   const car = pending?.kind === 'car' ? pending.pts : (marks?.car ?? null);
   const boat = pending?.kind === 'boat' ? pending.pts : (marks?.boat ?? null);
   const measure = pending?.kind === 'measure' ? [...(marks?.measure ?? []), ...pending.pts].slice(-2) : marks?.by !== 'track' ? (marks?.measure ?? null) : null;
-  const mirror = pending?.kind === 'mirror' ? pending.pts : marks?.view === 'front' ? (marks?.mirror ?? null) : null;
+  const mirror = pending?.kind === 'mirror' ? pending.pts : null;
   const ground = pending?.kind === 'ground' ? pending.pts : (marks?.ground ?? null);
   const span = pending?.kind === 'span' ? pending.pts : (marks?.span ?? null);
   const ridge = pending?.kind === 'ridge' ? pending.pts : (marks?.ridge ?? null);
