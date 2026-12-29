@@ -27,6 +27,9 @@ const PLACES: { id: Place; label: string }[] = [
 ];
 
 type Tab = 'marks' | 'adjust' | 'options';
+/** The − and + zoom steps you can pick (0.05 to start). */
+const ZOOM_STEPS = [0.1, 0.05, 0.01, 0.005];
+let lastStepZ = 0.05;
 /** The zoom you last used for each size, so the next photo starts there instead of zoomed all the way out. */
 const lastZoom: Record<string, number> = {};
 /** The start crop for a size at a zoom, on the car's spot when it's marked (centered otherwise). */
@@ -1012,10 +1015,14 @@ function Tool({ icon, label, onPress, off, text }: { icon: React.ComponentProps<
       accessibilityState={{ disabled: !!off }}
       disabled={off}
       onPress={onPress}
-      style={({ pressed }) => [st.zoomBtn, text ? { height: 40, paddingHorizontal: 12, flexDirection: 'row', gap: 6 } : { width: 40, height: 40 }, { opacity: off ? 0.35 : pressed ? 0.7 : 1 }]}
+      style={({ pressed }) => [st.zoomBtn, text ? { width: 'auto', height: 40, paddingHorizontal: 14, flexDirection: 'row', gap: 6, flexShrink: 0, minWidth: 92 } : { width: 40, height: 40 }, { opacity: off ? 0.35 : pressed ? 0.7 : 1 }]}
     >
       <Ionicons name={icon} size={18} color={C.text} />
-      {text ? <Text style={{ color: C.text, fontSize: 14, fontWeight: '700' }}>{label}</Text> : null}
+      {text ? (
+        <Text numberOfLines={1} style={{ color: C.text, fontSize: 14, fontWeight: '700', flexShrink: 0 }}>
+          {label}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -1405,16 +1412,15 @@ function ZoomSlider({ value, onChange, quality }: { value: number; onChange: (z:
     width.value = w;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [w]);
-  // Dragging stops at each whole zoom (1×, 2×, 3×…): near one it clicks onto it with a tick; in between it moves freely.
-  const lastStop = useRef<number | null>(null);
+  // Dragging stops at every 0.1 (1.1×, 1.2×, 1.3×…), with a tick at each stop.
+  const lastStop = useRef(Math.round(value * 10));
   const move = (nt: number) => {
-    let z = toZ(nt);
-    const whole = Math.round(z);
-    const on = Math.abs(z - whole) < 0.08;
-    if (on) z = whole;
-    if (on && lastStop.current !== whole) haptic.tick();
-    lastStop.current = on ? whole : null;
-    onChange(z);
+    const tenth = Math.round(toZ(nt) * 10);
+    if (tenth !== lastStop.current) {
+      lastStop.current = tenth;
+      haptic.tick();
+    }
+    onChange(tenth / 10);
   };
   const drag = Gesture.Pan()
     .minDistance(0)
@@ -1426,23 +1432,25 @@ function ZoomSlider({ value, onChange, quality }: { value: number; onChange: (z:
       if (!width.value) return;
       scheduleOnRN(move, startT.value + e.translationX / width.value);
     });
-  // − and + go by half steps: 1, 1.5, 2, 2.5… (from 1.07, + goes to 1.5 and − to 1).
+  // − and + move by the step you pick (0.05 to start: 1.15, 1.20, 1.25…), landing on that step's grid.
+  const [by, setBy] = useState(lastStepZ);
   const step = (dir: number) => {
     haptic.tick();
-    const h = value * 2;
-    const next = dir > 0 ? Math.floor(h + 1e-6) + 1 : Math.ceil(h - 1e-6) - 1;
-    onChange(Math.min(MAX_ZOOM, Math.max(1, next / 2)));
+    const k = Math.round(1 / by);
+    const g = value * k;
+    const next = dir > 0 ? Math.floor(g + 1e-6) + 1 : Math.ceil(g - 1e-6) - 1;
+    onChange(Math.min(MAX_ZOOM, Math.max(1, Math.round((next / k) * 1000) / 1000)));
   };
   return (
     <View style={{ gap: 6 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
         <Text style={{ color: C.sub, fontSize: 12, fontWeight: '700', letterSpacing: 0.8 }}>ZOOM</Text>
         <Text style={{ color: q.color, fontSize: 13, fontWeight: '700' }}>
-          {value.toFixed(2)}× · {q.word}
+          {value.toFixed(by < 0.01 ? 3 : 2)}× · {q.word}
         </Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Zoom out half a step" onPress={() => step(-1)} style={st.zoomBtn}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Zoom out one step" onPress={() => step(-1)} style={st.zoomBtn}>
           <Ionicons name="remove" size={20} color={C.text} />
         </Pressable>
         <GestureDetector gesture={drag}>
@@ -1459,9 +1467,28 @@ function ZoomSlider({ value, onChange, quality }: { value: number; onChange: (z:
             <View style={{ position: 'absolute', left: Math.max(0, t * w - 13), width: 26, height: 26, borderRadius: 13, backgroundColor: C.text, borderWidth: 3, borderColor: ACCENT }} />
           </View>
         </GestureDetector>
-        <Pressable accessibilityRole="button" accessibilityLabel="Zoom in half a step" onPress={() => step(1)} style={st.zoomBtn}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Zoom in one step" onPress={() => step(1)} style={st.zoomBtn}>
           <Ionicons name="add" size={20} color={C.text} />
         </Pressable>
+      </View>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Text style={{ color: C.sub, fontSize: 12, fontWeight: '600' }}>− and + step</Text>
+        {ZOOM_STEPS.map((d) => (
+          <Pressable
+            key={d}
+            accessibilityRole="button"
+            accessibilityState={{ selected: by === d }}
+            accessibilityLabel={`Zoom step ${d}`}
+            onPress={() => {
+              haptic.tick();
+              lastStepZ = d;
+              setBy(d);
+            }}
+            style={[st.chip, { paddingVertical: 6, paddingHorizontal: 12 }, by === d && { backgroundColor: ACCENT }]}
+          >
+            <Text style={{ color: by === d ? C.bg : C.text, fontSize: 13, fontWeight: '700' }}>{d}</Text>
+          </Pressable>
+        ))}
       </View>
     </View>
   );
