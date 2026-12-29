@@ -111,6 +111,8 @@ export function applyTrack(job: TrackJob, results: (TrackResult | null)[], recs:
       ridge: src.ridge ?? null,
       span: src.span ?? null,
       ground: src.ground ?? null,
+      // The mirror moves with the car.
+      mirror: src.mirror ? (carOk ? movePoints(src.mirror, job.car!, r!.car!) : src.mirror) : null,
       // Measure stays on the photo you placed it on: it isn't carried through the shoot.
       measure: null,
     };

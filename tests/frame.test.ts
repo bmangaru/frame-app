@@ -4,7 +4,7 @@ import { assess, bestOf, boatZone, carTurn, rejectReason, tagOf, zoneBar } from 
 import { cropCaption, cropKeywords, proofCaption } from '../src/meta.ts';
 import { proofShapes } from '../src/proof.ts';
 import { groupSessions, sessionTitle } from '../src/sessions.ts';
-import { BUILT_IN, derivedRect, describeSize, fullRect, healSizes, moveSize, nameProblem, newSize, offTarget, outputSize, parseSize, pickable, placeOnCar, ratioText, rectAt, startRect, zoomFactor } from '../src/sizes.ts';
+import { aimOf, BUILT_IN, derivedRect, describeSize, fullRect, healSizes, moveSize, nameProblem, newSize, offTarget, outputSize, parseSize, pickable, placeOnCar, ratioText, rectAt, startRect, zoomFactor } from '../src/sizes.ts';
 import { findByStamp, spotOf, stampPx, stampText } from '../src/stamp.ts';
 import { addTidy, cleanupAll, cleanupList, defaultSettings, patchProgress, emptyRec, emptyState, markGone, mergeStates, patchPhoto, patchSettings, readState } from '../src/state.ts';
 import { applyTrack, boxOf, movePoints, trackJobs } from '../src/tracking.ts';
@@ -555,4 +555,25 @@ test('a reject note goes in the proof caption and survives a read', () => {
   const s = readState({ ...emptyState(), photos: { a: { ...emptyRec(), verdict: 'reject', note: 'Glare' }, b: { ...emptyRec(), note: '   ' } } })!;
   assert.equal(s.photos.a.note, 'Glare');
   assert.equal(s.photos.b.note, null);
+});
+
+test('a front shot lines up its mirror on the corner spot', () => {
+  const m: Marks = {
+    view: 'front',
+    car: [
+      [0.3, 0.6],
+      [0.5, 0.6],
+      [0.4, 0.62],
+    ],
+    boat: null,
+    place: 'right',
+    by: 'hand',
+    lost: false,
+    mirror: [[0.55, 0.5]],
+  };
+  assert.deepEqual(aimOf(m), [0.55, 0.5]);
+  const r = placeOnCar([0, 0, 0.6, 0.6], m);
+  assert.ok(Math.abs(r[0] + r[2] * (2 / 3) - 0.55) < 1e-9);
+  assert.ok(Math.abs(r[1] + r[3] * (2 / 3) - 0.5) < 1e-9);
+  assert.deepEqual(aimOf({ ...m, view: 'side' }), [0.4, 0.6]);
 });

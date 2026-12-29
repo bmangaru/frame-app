@@ -9,13 +9,13 @@ import type { Go } from '../../App';
 import { assess, boatZone, zoneBar, type Flag } from '../checks';
 import Guides from '../components/Guides';
 import Loading, { count } from '../components/Loading';
-import { GROUND, MarksLayer, MEASURE, RIDGE, SPAN } from '../components/Overlays';
+import { GROUND, MarksLayer, MEASURE, MIRROR, RIDGE, SPAN } from '../components/Overlays';
 import Photo from '../components/Photo';
 import { TopBar } from '../components/ui';
 import { useFrame } from '../frame';
 import * as haptic from '../haptics';
 import { MOTION, timing } from '../motion';
-import { carMiddle, clampRect, derivedRect, fullRect, madeFrom, offTarget, outputSize, pickable, placeOnCar, startRect, TARGET, zoomFactor } from '../sizes';
+import { aimOf, carMiddle, clampRect, derivedRect, fullRect, madeFrom, offTarget, outputSize, pickable, placeOnCar, startRect, TARGET, zoomFactor } from '../sizes';
 import { spotOf, stampPx, stampText } from '../stamp';
 import { ACCENT, C } from '../theme';
 import type { Gap, Marks, PhotoInfo, Place, Pt, Rect, Size, View as ViewKind } from '../types';
@@ -26,7 +26,20 @@ const PLACES: { id: Place; label: string }[] = [
   { id: 'right', label: 'Right corner' },
 ];
 
-type MarkKind = 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure';
+type Tab = 'marks' | 'adjust' | 'options';
+/** The zoom you last used for each size, so the next photo starts there instead of zoomed all the way out. */
+const lastZoom: Record<string, number> = {};
+/** The start crop for a size at a zoom, on the car's spot when it's marked (centered otherwise). */
+function zoomedStart(p: PhotoInfo, size: Size, m: Marks | null, z: number): Rect {
+  const base = startRect(p, size, m);
+  if (z <= 1.0001) return base;
+  const fr = fullRect(p, size.ratio);
+  const nw = fr[2] / Math.min(MAX_ZOOM, z);
+  const nh = (nw * p.w) / (size.ratio * p.h);
+  return placeOnCar(clampRect([base[0] + base[2] / 2 - nw / 2, base[1] + base[3] / 2 - nh / 2, nw, nh]), m);
+}
+let lastTab: Tab = 'marks';
+type MarkKind = 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure' | 'mirror';
 type Marking = { kind: MarkKind; pts: Pt[] } | null;
 /** One undo step: a crop before you moved it (for one size), or the marks before you changed them. */
 type Step = { kind: 'rect'; size: string; rect: Rect } | { kind: 'marks'; marks: Marks | null };
@@ -38,6 +51,7 @@ const TIPS = {
   ridge: ['Tap a point on the ridge (or the river edge)', 'Now another point further along it'],
   ground: ['Tap the bottom of the car, where the tires meet the road'],
   measure: ['Tap a spot to measure (the bottom of the car, or its end)'],
+  mirror: ['Tap the side mirror: Frame lines it up on the corner spot'],
   span: ['Tap the highest point to keep (the top of the building)', 'Now the lowest (the bottom of the car, or the road you want)'],
 };
 
@@ -71,6 +85,8 @@ export default function CropScreen({ go }: { go: Go }) {
   const [sid, setSid] = useState<string | undefined>(f.lastSize ?? undefined);
   // The strip photo whose crops list is open.
   const [tagsAt, setTagsAt] = useState<number | null>(null);
+  // Which tab of tools is showing (kept while you move between photos).
+  const [tab, setTab] = useState<Tab>(lastTab);
   // While marking: bumping this zooms the magnifier back out; `lookZ` is how far in it is.
   const [fitTick, setFitTick] = useState(0);
   const [lookZ, setLookZ] = useState(1);
@@ -79,6 +95,10 @@ export default function CropScreen({ go }: { go: Go }) {
   const [look, setLook] = useState(f.settings.look.on);
   const [lookName, setLookName] = useState<string | null>(null);
   const [marking, setMarking] = useState<Marking>(null);
+  useEffect(() => {
+    if (marking && tab !== 'marks') setTab('marks');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marking]);
   const [view, setView] = useState<ViewKind>(lastView);
   // Draw a loading screen first: a big album takes a moment to lay out, and this shows it's coming.
   const [shown, setShown] = useState(false);
@@ -147,7 +167,10 @@ export default function CropScreen({ go }: { go: Go }) {
   }
 
   const saved = rec.crops[size.id];
-  const rect = rects[size.id] ?? saved?.rect ?? startRect(p, size, marks);
+  // A size you haven't cropped on this photo starts at the zoom you last used for that size.
+  const rect = rects[size.id] ?? saved?.rect ?? zoomedStart(p, size, marks, lastZoom[size.id] ?? 1);
+  // Remember the zoom you set by hand (not hooks: this sits after the early returns).
+  if (rects[size.id]) lastZoom[size.id] = fullRect(p, size.ratio)[2] / rects[size.id][2];
   const stampAt = size.id in stamps ? stamps[size.id] : (saved?.stampAt ?? null);
   const setRect = (r: Rect, record = true) => {
     setLive(null);
@@ -288,7 +311,7 @@ export default function CropScreen({ go }: { go: Go }) {
   const zoomTo = (z: number) => {
     const nw = full[2] / Math.min(MAX_ZOOM, Math.max(1, z));
     const nh = (nw * p.w) / (size.ratio * p.h);
-    const cm = carMiddle(marks);
+    const cm = aimOf(marks);
     const onCar = cm && marks && off && Math.abs(off[0]) < SNAP;
     const nx = onCar ? cm[0] - TARGET[marks.place][0] * nw : rect[0] + rect[2] / 2 - nw / 2;
     setRect(clampRect([nx, rect[1] + rect[3] / 2 - nh / 2, nw, nh]));
@@ -358,8 +381,8 @@ export default function CropScreen({ go }: { go: Go }) {
   };
 
   // Marking the car and boat (taps on the photo place the points).
-  const need = marking ? (marking.kind === 'ground' || marking.kind === 'measure' ? 1 : marking.kind === 'car' && view === 'front' ? 3 : 2) : 0;
-  const startMark = (kind: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure') => {
+  const need = marking ? (marking.kind === 'ground' || marking.kind === 'measure' || marking.kind === 'mirror' ? 1 : marking.kind === 'car' && view === 'front' ? 3 : 2) : 0;
+  const startMark = (kind: MarkKind) => {
     haptic.tap();
     setMarking((m) => (m?.kind === kind ? null : { kind, pts: [] }));
   };
@@ -375,6 +398,8 @@ export default function CropScreen({ go }: { go: Go }) {
     setMarking(null);
     // Top and bottom marked: fit the crop to them right away.
     if (marking.kind === 'span') setRect(fitRect(pts, nextMarks));
+    // The mirror goes straight onto its corner spot (like the old cropper's Place car).
+    if (marking.kind === 'mirror') setRect(placeOnCar(rect, nextMarks));
   };
   const changeView = (v: ViewKind) => {
     if (v === view) return;
@@ -578,12 +603,16 @@ export default function CropScreen({ go }: { go: Go }) {
     </View>
   );
 
-  // Small tools: undo, redo, nudges, preview.
-  const tools = (
-    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
+  // Undo and Redo sit on the tab bar, so they're always there.
+  const undoRedo = (
+    <View style={{ flexDirection: 'row', gap: 6 }}>
       <Tool icon="arrow-undo" label="Undo" text onPress={undo} off={!steps.past.length} />
       <Tool icon="arrow-redo" label="Redo" text onPress={redo} off={!steps.future.length} />
-      <View style={{ width: 6 }} />
+    </View>
+  );
+  // Small tools: nudges and preview.
+  const tools = (
+    <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
       <Tool icon="chevron-back" label="Nudge left" onPress={() => nudge(-1, 0)} />
       <Tool icon="chevron-up" label="Nudge up" onPress={() => nudge(0, -1)} />
       <Tool icon="chevron-down" label="Nudge down" onPress={() => nudge(0, 1)} />
@@ -593,7 +622,57 @@ export default function CropScreen({ go }: { go: Go }) {
     </View>
   );
 
-  const controls = (
+  // Adjust tab: nudge, zoom, preview and copy to the rest of the shoot.
+  const adjust = (
+    <View style={{ gap: 14 }}>
+      <Text style={st.kicker}>NUDGE AND PREVIEW</Text>
+      {tools}
+      <ZoomSlider value={zoomOf(rect)} onChange={zoomTo} quality={zoom} />
+      {zoom > 1.6 ? <Text style={{ color: C.orange, fontSize: 12 }}>Zoomed in {zoom.toFixed(1)}× here, so it may look a little soft.</Text> : null}
+      {copying ? (
+        <Text style={{ color: ACCENT, fontSize: 14, fontWeight: '600' }}>{copying}</Text>
+      ) : copyTo.length ? (
+        <Pressable accessibilityRole="button" onPress={copyNow} style={({ pressed }) => [{ backgroundColor: C.tealDeep, borderRadius: 14, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.8 : 1 }]}>
+          <Ionicons name="copy-outline" size={20} color={ACCENT} />
+          <Text style={{ color: ACCENT, fontSize: 15, fontWeight: '700', flex: 1 }}>
+            Copy this {size.name} crop to the next {copyTo.length} in this shoot
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+
+  // The tabs along the top of the panel, like Docs or Sheets: one set of tools at a time, no scrolling.
+  const tabs: { id: Tab; label: string; icon: React.ComponentProps<typeof Ionicons>['name'] }[] = [
+    { id: 'marks', label: 'Marks', icon: 'locate-outline' },
+    { id: 'adjust', label: 'Adjust', icon: 'move-outline' },
+    { id: 'options', label: 'Options', icon: 'options-outline' },
+  ];
+  const tabBar = (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <View style={{ flexDirection: 'row', flex: 1, backgroundColor: C.card, borderRadius: 12, padding: 3 }}>
+        {tabs.map((t) => (
+          <Pressable
+            key={t.id}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: tab === t.id }}
+            onPress={() => {
+              haptic.tick();
+              lastTab = t.id;
+              setTab(t.id);
+            }}
+            style={[st.seg, { flexDirection: 'row', gap: 5, height: 38 }, tab === t.id && { backgroundColor: C.line }]}
+          >
+            <Ionicons name={t.icon} size={15} color={tab === t.id ? ACCENT : C.sub} />
+            <Text style={{ color: tab === t.id ? C.text : C.sub, fontSize: 13, fontWeight: '700' }}>{t.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+
+  // Marks tab extras: what you can do with the marks you made.
+  const markExtras = (
     <View style={{ gap: 12 }}>
       {span ? (
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
@@ -655,7 +734,7 @@ export default function CropScreen({ go }: { go: Go }) {
           <Toggle on={false} label="Put the ridge on its line" onPress={() => setRect(clampRect([rect[0], ridgeY - ridgeAt * rect[3], rect[2], rect[3]]))} />
         </View>
       ) : null}
-      {marks?.car ? (
+      {marks && aimOf(marks) ? (
         <View style={{ flexDirection: 'row', gap: 8 }}>
           {PLACES.map((x) => (
             <Pressable
@@ -674,6 +753,12 @@ export default function CropScreen({ go }: { go: Go }) {
           ))}
         </View>
       ) : null}
+    </View>
+  );
+
+  // Options tab: the look, the date, and what this crop is for.
+  const options = (
+    <View style={{ gap: 12 }}>
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         <Toggle on={look} label={look && lookName ? `Frame look · ${lookName}` : 'Frame look'} onPress={() => setLook((x) => !x)} />
         <Toggle on={stampOn} label={stampOn ? `Date on ${size.name} ✓` : `Add date to ${size.name}`} onPress={() => setStampFor(!stampOn)} />
@@ -686,21 +771,9 @@ export default function CropScreen({ go }: { go: Go }) {
           <Toggle on={rec.skip.includes(size.id)} label={rec.skip.includes(size.id) ? `Skipped for ${size.name}` : `Skip for ${size.name}`} danger onPress={() => f.skipSize(p, size, !rec.skip.includes(size.id))} />
         )}
       </View>
-      <ZoomSlider value={zoomOf(rect)} onChange={zoomTo} quality={zoom} />
       <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         <Toggle on={(f.settings.afterSave ?? 'stay') !== 'stay'} label={`After Save: ${{ stay: 'stay here', size: 'next size', photo: 'next photo' }[f.settings.afterSave ?? 'stay']}`} onPress={cycleAfter} />
       </View>
-      {copying ? (
-        <Text style={{ color: ACCENT, fontSize: 14, fontWeight: '600' }}>{copying}</Text>
-      ) : copyTo.length ? (
-        <Pressable accessibilityRole="button" onPress={copyNow} style={({ pressed }) => [{ backgroundColor: C.tealDeep, borderRadius: 14, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: pressed ? 0.8 : 1 }]}>
-          <Ionicons name="copy-outline" size={20} color={ACCENT} />
-          <Text style={{ color: ACCENT, fontSize: 15, fontWeight: '700', flex: 1 }}>
-            Copy this {size.name} crop to the next {copyTo.length} in this shoot
-          </Text>
-        </Pressable>
-      ) : null}
-      {zoom > 1.6 ? <Text style={{ color: C.orange, fontSize: 12 }}>Zoomed in {zoom.toFixed(1)}× here, so it may look a little soft.</Text> : null}
       <Text style={{ color: C.sub, fontSize: 12 }}>
         Saves at {ow} × {oh}
         {derived.length ? ` · ${derived.map((d) => d.name).join(', ')} saved with it` : ''}
@@ -712,6 +785,18 @@ export default function CropScreen({ go }: { go: Go }) {
       ) : null}
     </View>
   );
+
+  const tabBody =
+    tab === 'marks' ? (
+      <View style={{ gap: 12 }}>
+        {markBar}
+        {markExtras}
+      </View>
+    ) : tab === 'adjust' ? (
+      adjust
+    ) : (
+      options
+    );
 
   const stage = (
     <Stage
@@ -823,12 +908,14 @@ export default function CropScreen({ go }: { go: Go }) {
         <View style={{ width: 400, borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: C.line }}>
           {header}
           <View style={{ paddingBottom: 6 }}>{chips}</View>
-          <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
-            {status}
-            {feedback}
-            {markBar}
-            {tools}
-            {controls}
+          <View style={{ paddingHorizontal: 16, paddingTop: 4, gap: 12 }}>
+            {marking ? status : feedback}
+            {tabBar}
+            {undoRedo}
+          </View>
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 16, paddingTop: 14, gap: 14 }}>
+            {marking ? null : status}
+            {tabBody}
           </ScrollView>
           <View style={{ padding: 16, paddingTop: 8 }}>{actions}</View>
         </View>
@@ -852,13 +939,13 @@ export default function CropScreen({ go }: { go: Go }) {
         </Pressable>
         <View style={{ paddingHorizontal: 16, gap: 10, paddingBottom: 8 }}>
           {marking ? status : feedback}
-          {tools}
+          {drawer ? tabBar : null}
+          {undoRedo}
         </View>
         {drawer ? (
           <ScrollView style={{ maxHeight: height * 0.4 }} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 12, gap: 12 }}>
             {marking ? null : status}
-            {markBar}
-            {controls}
+            {tabBody}
           </ScrollView>
         ) : null}
       </View>
@@ -1178,21 +1265,7 @@ function Line({ ok, text }: { ok: boolean; text: string }) {
   );
 }
 
-function MarkBar({
-  view,
-  onView,
-  onMark,
-  marks,
-  marking,
-  onClear,
-}: {
-  view: ViewKind;
-  onView: (v: ViewKind) => void;
-  onMark: (k: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure') => void;
-  marks: Marks | null;
-  marking: Marking;
-  onClear: (k: MarkKind | 'all') => void;
-}) {
+function MarkBar({ view, onView, onMark, marks, marking, onClear }: { view: ViewKind; onView: (v: ViewKind) => void; onMark: (k: MarkKind) => void; marks: Marks | null; marking: Marking; onClear: (k: MarkKind | 'all') => void }) {
   // The trash opens a list of what's marked, so you can remove just one (Undo brings it back).
   const [bin, setBin] = useState(false);
   const present = (
@@ -1203,6 +1276,7 @@ function MarkBar({
       ['span', 'Top + bottom'],
       ['ground', 'Car bottom'],
       ['measure', 'Measure'],
+      ['mirror', 'Mirror'],
     ] as [MarkKind, string][]
   ).filter(([k]) => (k === 'measure' && marks?.by === 'track' ? false : !!marks?.[k]?.length));
   const seg = (v: ViewKind, label: string) => (
@@ -1210,7 +1284,7 @@ function MarkBar({
       <Text style={{ color: view === v ? C.text : C.sub, fontSize: 14, fontWeight: '600' }}>{label}</Text>
     </Pressable>
   );
-  const tool = (kind: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure', label: string, icon: React.ComponentProps<typeof Ionicons>['name'], color: string) => {
+  const tool = (kind: MarkKind, label: string, icon: React.ComponentProps<typeof Ionicons>['name'], color: string) => {
     const has = kind === 'measure' && marks?.by === 'track' ? false : !!marks?.[kind]?.length;
     const on = marking?.kind === kind;
     return (
@@ -1285,6 +1359,7 @@ function MarkBar({
         {tool('span', 'Top + bottom', 'resize-outline', SPAN)}
         {tool('measure', 'Measure', 'resize', MEASURE)}
       </View>
+      {view === 'front' ? <View style={{ flexDirection: 'row', gap: 8 }}>{tool('mirror', 'Mirror: line it up on the corner spot', 'locate-outline', MIRROR)}</View> : null}
     </View>
   );
 }
@@ -1327,7 +1402,17 @@ function ZoomSlider({ value, onChange, quality }: { value: number; onChange: (z:
     width.value = w;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [w]);
-  const move = (nt: number) => onChange(toZ(nt));
+  // Dragging stops at each whole zoom (1×, 2×, 3×…): near one it clicks onto it with a tick; in between it moves freely.
+  const lastStop = useRef<number | null>(null);
+  const move = (nt: number) => {
+    let z = toZ(nt);
+    const whole = Math.round(z);
+    const on = Math.abs(z - whole) < 0.08;
+    if (on) z = whole;
+    if (on && lastStop.current !== whole) haptic.tick();
+    lastStop.current = on ? whole : null;
+    onChange(z);
+  };
   const drag = Gesture.Pan()
     .minDistance(0)
     .onBegin((e) => {
@@ -1338,9 +1423,12 @@ function ZoomSlider({ value, onChange, quality }: { value: number; onChange: (z:
       if (!width.value) return;
       scheduleOnRN(move, startT.value + e.translationX / width.value);
     });
-  const step = (k: number) => {
+  // − and + go by half steps: 1, 1.5, 2, 2.5… (from 1.07, + goes to 1.5 and − to 1).
+  const step = (dir: number) => {
     haptic.tick();
-    onChange(value * k);
+    const h = value * 2;
+    const next = dir > 0 ? Math.floor(h + 1e-6) + 1 : Math.ceil(h - 1e-6) - 1;
+    onChange(Math.min(MAX_ZOOM, Math.max(1, next / 2)));
   };
   return (
     <View style={{ gap: 6 }}>
@@ -1351,7 +1439,7 @@ function ZoomSlider({ value, onChange, quality }: { value: number; onChange: (z:
         </Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Pressable accessibilityRole="button" accessibilityLabel="Zoom out a little" onPress={() => step(1 / 1.005)} style={st.zoomBtn}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Zoom out half a step" onPress={() => step(-1)} style={st.zoomBtn}>
           <Ionicons name="remove" size={20} color={C.text} />
         </Pressable>
         <GestureDetector gesture={drag}>
@@ -1368,7 +1456,7 @@ function ZoomSlider({ value, onChange, quality }: { value: number; onChange: (z:
             <View style={{ position: 'absolute', left: Math.max(0, t * w - 13), width: 26, height: 26, borderRadius: 13, backgroundColor: C.text, borderWidth: 3, borderColor: ACCENT }} />
           </View>
         </GestureDetector>
-        <Pressable accessibilityRole="button" accessibilityLabel="Zoom in a little" onPress={() => step(1.005)} style={st.zoomBtn}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Zoom in half a step" onPress={() => step(1)} style={st.zoomBtn}>
           <Ionicons name="add" size={20} color={C.text} />
         </Pressable>
       </View>
@@ -1519,9 +1607,9 @@ function Stage({
 
   // The car's spot: its middle dot snaps onto the target line when you slide it close (within 1%),
   // and stays there while you slide up and down. Pull further sideways to break free.
-  const car = carMiddle(marks);
+  const car = aimOf(marks);
   const cx0 = car ? car[0] : -1;
-  const tx = marks?.car ? TARGET[marks.place][0] : 0.5;
+  const tx = car ? TARGET[marks!.place][0] : 0.5;
   const hasCar = !!car;
   const snapped = useSharedValue(0);
   const lastLive = useSharedValue(-999);
@@ -1726,7 +1814,7 @@ function Stage({
   // The date stamp, where it will land in the saved crop (drag it to move it on this photo).
   const spot = stamp ? (stamp.at ? { at: stamp.at, align: 'center' as const } : spotOf(size.stamp, stamp.ow, stamp.oh, size.guide === 'widget')) : null;
   const fontPx = stamp ? (stamp.px * fw) / stamp.ow : 0;
-  const target = marks?.car ? marks.place : null;
+  const target = aimOf(marks) && marks ? marks.place : null;
   return (
     <View style={{ width: areaW, height: areaH, overflow: 'hidden', alignSelf: 'center' }}>
       <GestureDetector gesture={Gesture.Race(Gesture.Simultaneous(pan, pinch, lookPan, lookPinch, hold), tap)}>

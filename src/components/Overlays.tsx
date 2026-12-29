@@ -17,13 +17,16 @@ export const SPAN = '#7AD7FF';
 export const GROUND = '#B6F36B';
 /** Measure points' color. */
 export const MEASURE = '#FFE14D';
+/** The side mirror's crosshair (front shots). */
+export const MIRROR = '#FFB347';
 
-export function MarksLayer({ marks, w, h, pending }: { marks: Marks | null; w: number; h: number; pending?: { kind: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure'; pts: Pt[] } | null }) {
+export function MarksLayer({ marks, w, h, pending }: { marks: Marks | null; w: number; h: number; pending?: { kind: 'car' | 'boat' | 'ridge' | 'span' | 'ground' | 'measure' | 'mirror'; pts: Pt[] } | null }) {
   const P = (p: Pt) => ({ x: p[0] * w, y: p[1] * h });
   const tick = Math.max(10, Math.min(w, h) * 0.035);
   const car = pending?.kind === 'car' ? pending.pts : (marks?.car ?? null);
   const boat = pending?.kind === 'boat' ? pending.pts : (marks?.boat ?? null);
   const measure = pending?.kind === 'measure' ? [...(marks?.measure ?? []), ...pending.pts].slice(-2) : marks?.by !== 'track' ? (marks?.measure ?? null) : null;
+  const mirror = pending?.kind === 'mirror' ? pending.pts : marks?.view === 'front' ? (marks?.mirror ?? null) : null;
   const ground = pending?.kind === 'ground' ? pending.pts : (marks?.ground ?? null);
   const span = pending?.kind === 'span' ? pending.pts : (marks?.span ?? null);
   const ridge = pending?.kind === 'ridge' ? pending.pts : (marks?.ridge ?? null);
@@ -59,6 +62,13 @@ export function MarksLayer({ marks, w, h, pending }: { marks: Marks | null; w: n
       ))}
       {measure?.map((p, i) => (
         <Circle key={`md${i}`} cx={P(p).x} cy={P(p).y} r={2.5} fill={MEASURE} />
+      ))}
+      {mirror?.map((p, i) => (
+        <React.Fragment key={`mi${i}`}>
+          <Circle cx={P(p).x} cy={P(p).y} r={tick * 0.6} fill="none" stroke={MIRROR} strokeWidth={2.5} />
+          <Line x1={P(p).x - tick * 1.1} y1={P(p).y} x2={P(p).x + tick * 1.1} y2={P(p).y} stroke={MIRROR} strokeWidth={2} />
+          <Line x1={P(p).x} y1={P(p).y - tick * 1.1} x2={P(p).x} y2={P(p).y + tick * 1.1} stroke={MIRROR} strokeWidth={2} />
+        </React.Fragment>
       ))}
       {ground?.map((p, i) => (
         <Line key={`g${i}`} x1={0} y1={P(p).y} x2={w} y2={P(p).y} stroke={GROUND} strokeOpacity={0.8} strokeWidth={1.5} strokeDasharray="8 6" />

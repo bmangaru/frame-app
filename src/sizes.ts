@@ -149,12 +149,18 @@ export function carMiddle(m: Marks | null): Pt | null {
 }
 export const mid = (a: Pt, b: Pt): Pt => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 
+/** The point that goes on the car's spot: the side mirror on a front shot when you marked one, else the car's middle. */
+export function aimOf(m: Marks | null): Pt | null {
+  if (m?.view === 'front' && m.mirror?.length) return m.mirror[0];
+  return carMiddle(m);
+}
+
 /** Where the car's middle should sit in the crop: low center (bridge shots) or a lower corner on the thirds. */
 export const TARGET: Record<Place, [number, number | null]> = { center: [0.5, null], right: [2 / 3, 2 / 3], left: [1 / 3, 2 / 3] };
 
 /** Moves a crop so the car's middle lands on its target (keeping the zoom), as far as the photo allows. */
 export function placeOnCar(rect: Rect, m: Marks | null): Rect {
-  const c = carMiddle(m);
+  const c = aimOf(m);
   if (!c || !m) return rect;
   const [tx, ty] = TARGET[m.place];
   const [, y, w, h] = rect;
@@ -164,7 +170,7 @@ export function placeOnCar(rect: Rect, m: Marks | null): Rect {
 
 /** How far the car is from its target in this crop, 0–1 of the crop (x right, y down). */
 export function offTarget(rect: Rect, m: Marks | null): Pt | null {
-  const c = carMiddle(m);
+  const c = aimOf(m);
   if (!c || !m) return null;
   const [tx, ty] = TARGET[m.place];
   const cx = (c[0] - rect[0]) / rect[2];

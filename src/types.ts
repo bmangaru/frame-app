@@ -41,6 +41,8 @@ export type Marks = {
   ground?: Pt[] | null;
   /** Measure: up to two points (say the bottom of the car and its right end); each shows its gap to the nearest edges. */
   measure?: Pt[] | null;
+  /** Front shots: the side mirror, lined up on the corner spot (like the old cropper). Wins over the badge when set. */
+  mirror?: Pt[] | null;
 };
 
 /** A crop you saved for one size. */
