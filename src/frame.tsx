@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { cropSizeOf } from './find';
 import { AppState } from 'react-native';
 import Native, { type Access } from '../modules/frame-photos';
 import { rejectReason } from './checks';
@@ -239,10 +240,19 @@ export function FrameProvider({ children }: { children: React.ReactNode }) {
     const last = items[items.length - 1];
     if (!last) return;
     const found = photosRef.current.filter((p) => Math.abs(p.t - last.t) < 1500).sort((a, b) => Math.abs(a.t - last.t) - Math.abs(b.t - last.t));
-    const match = found.find((p) => (p.w === last.w && p.h === last.h) || (p.w === last.h && p.h === last.w)) ?? found[0];
+    // One of Frame's own crops (a widget photo, say) keeps its original's date: open that original, on that size.
+    const st = stateRef.current;
+    const asCrop = found.map((p) => ({ p, size: cropSizeOf(st.photos[p.key], p, st.settings.sizes, last.w, last.h) })).find((x) => x.size);
+    const match = asCrop?.p ?? found.find((p) => (p.w === last.w && p.h === last.h) || (p.w === last.h && p.h === last.w)) ?? found[0];
+    if (asCrop?.size) {
+      const id = asCrop.size;
+      setLocal((l) => ({ ...l, size: id }));
+      const name = st.settings.sizes.find((z) => z.id === id)?.name ?? 'saved';
+      say(`Opened the original of this ${name} crop. Adjust it and tap Save ${name} to replace it.`);
+    }
     if (match) setOpened(match);
     else say("Couldn't find that photo in your library. If it's new, give iCloud a moment and try again.");
-  }, [say]);
+  }, [say, setLocal]);
 
   useEffect(() => {
     let gone = false;

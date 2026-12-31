@@ -5,6 +5,7 @@ import { cropCaption, cropKeywords, proofCaption } from '../src/meta.ts';
 import { proofShapes } from '../src/proof.ts';
 import { groupSessions, sessionTitle } from '../src/sessions.ts';
 import { BUILT_IN, derivedRect, describeSize, fullRect, healSizes, moveSize, nameProblem, newSize, offTarget, outputSize, parseSize, pickable, placeOnCar, ratioText, rectAt, startRect, zoomFactor } from '../src/sizes.ts';
+import { cropSizeOf, dayKey } from '../src/find.ts';
 import { findByStamp, spotOf, stampPx, stampText } from '../src/stamp.ts';
 import { addTidy, cleanupAll, cleanupList, defaultSettings, patchProgress, emptyRec, emptyState, markGone, mergeStates, patchPhoto, patchSettings, readState } from '../src/state.ts';
 import { applyTrack, boxOf, movePoints, trackJobs } from '../src/tracking.ts';
@@ -555,4 +556,17 @@ test('a reject note goes in the proof caption and survives a read', () => {
   const s = readState({ ...emptyState(), photos: { a: { ...emptyRec(), verdict: 'reject', note: 'Glare' }, b: { ...emptyRec(), note: '   ' } } })!;
   assert.equal(s.photos.a.note, 'Glare');
   assert.equal(s.photos.b.note, null);
+});
+
+test('a shared crop is matched to its size by shape, and Desktop opens on iPad', () => {
+  const p = { id: 'x', key: 'k', t: Date.UTC(2025, 8, 25, 14), w: 4032, h: 3024 } as any;
+  const crop = (rect: number[]) => ({ rect, asset: 'a', file: null, look: false, stampAt: null, at: 1 });
+  const rec = { ...emptyRec(), crops: { widget: crop([0, 0.2, 1, 0.66]), ipad: crop([0.1, 0.1, 0.8, 0.77]), desktop: crop([0.1, 0.1, 0.8, 0.6]) } } as any;
+  const sizes = BUILT_IN;
+  const widget = sizes.find((s) => s.id === 'widget')!;
+  assert.equal(cropSizeOf(rec, p, sizes, widget.w ?? 2280, widget.h ?? 1154), 'widget');
+  assert.equal(cropSizeOf(rec, p, sizes, 1920, 1080), 'ipad');
+  assert.equal(cropSizeOf(rec, p, sizes, 4032, 3024), null);
+  assert.equal(cropSizeOf(rec, p, sizes, 1000, 1000), null);
+  assert.match(dayKey(Date.UTC(2025, 8, 25, 14)), /^2025-09-2[45]$/);
 });

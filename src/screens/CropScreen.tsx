@@ -15,6 +15,7 @@ import { TopBar } from '../components/ui';
 import { useFrame } from '../frame';
 import * as haptic from '../haptics';
 import { MOTION, timing } from '../motion';
+import { dayKey } from '../find';
 import { aimOf, carMiddle, clampRect, derivedRect, fullRect, madeFrom, offTarget, outputSize, pickable, placeOnCar, startRect, TARGET, zoomFactor } from '../sizes';
 import { spotOf, stampPx, stampText } from '../stamp';
 import { ACCENT, C } from '../theme';
@@ -88,6 +89,8 @@ export default function CropScreen({ go }: { go: Go }) {
   const [sid, setSid] = useState<string | undefined>(f.lastSize ?? undefined);
   // The strip photo whose crops list is open.
   const [tagsAt, setTagsAt] = useState<number | null>(null);
+  // The Jump to a date calendar.
+  const [dates, setDates] = useState(false);
   // Which tab of tools is showing (kept while you move between photos).
   const [tab, setTab] = useState<Tab>(lastTab);
   // While marking: bumping this zooms the magnifier back out; `lookZ` is how far in it is.
@@ -837,9 +840,21 @@ export default function CropScreen({ go }: { go: Go }) {
   const strip = (
     <View style={{ backgroundColor: C.bg }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingTop: 8 }}>
-        <Text style={{ color: C.sub, fontSize: 12, fontWeight: '600' }}>
-          {count(i + 1)} / {count(n)}
-        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Photo ${i + 1} of ${n}. Jump to a date`}
+          hitSlop={8}
+          onPress={() => {
+            haptic.tick();
+            setDates(true);
+          }}
+          style={({ pressed }) => ({ flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4, paddingHorizontal: 8, marginLeft: -8, borderRadius: 999, backgroundColor: pressed ? C.card : 'transparent' })}
+        >
+          <Ionicons name="calendar-outline" size={14} color={C.sub} />
+          <Text style={{ color: C.sub, fontSize: 12, fontWeight: '600' }}>
+            {count(i + 1)} / {count(n)}
+          </Text>
+        </Pressable>
         <Pressable
           accessibilityRole="switch"
           accessibilityState={{ checked: f.onlyMissing }}
@@ -851,6 +866,19 @@ export default function CropScreen({ go }: { go: Go }) {
         </Pressable>
       </View>
       <Strip list={list} index={i} onIndex={f.setWorkIndex} big={wide} sizeId={size.id} onTags={setTagsAt} />
+      {dates ? (
+        <DateJump
+          list={list}
+          index={i}
+          size={size}
+          onClose={() => setDates(false)}
+          onPick={(k) => {
+            setDates(false);
+            haptic.tick();
+            f.setWorkIndex(k);
+          }}
+        />
+      ) : null}
       <CropsSheet
         photo={tagsAt != null ? (list[tagsAt] ?? null) : null}
         onClose={() => setTagsAt(null)}
@@ -1162,6 +1190,110 @@ function Strip({ list, index, onIndex, big, sizeId, onTags }: { list: PhotoInfo[
       }}
       extraData={[index, f.state.photos, sizeId]}
     />
+  );
+}
+
+/**
+ * Jump to a date: a month calendar of the photos you're working through. Days with photos can be tapped;
+ * a teal dot means one of that day's photos has a crop for the size you're on.
+ */
+function DateJump({ list, index, size, onClose, onPick }: { list: PhotoInfo[]; index: number; size: Size; onClose: () => void; onPick: (k: number) => void }) {
+  const f = useFrame();
+  const days = useMemo(() => {
+    const m = new Map<string, { first: number; count: number; cropped: boolean }>();
+    list.forEach((x, k) => {
+      const key = dayKey(x.t);
+      const d = m.get(key) ?? { first: k, count: 0, cropped: false };
+      d.count += 1;
+      if (f.rec(x.key).crops[size.id]) d.cropped = true;
+      m.set(key, d);
+    });
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, size.id, f.state.photos]);
+  const months = useMemo(() => [...new Set([...days.keys()].map((k) => k.slice(0, 7)))].sort(), [days]);
+  const here = list[index] ? dayKey(list[index].t) : null;
+  const [month, setMonth] = useState(here ? here.slice(0, 7) : (months[months.length - 1] ?? ''));
+  const mi = months.indexOf(month);
+  const [yy, mm] = month.split('-').map(Number);
+  const first = new Date(yy, (mm || 1) - 1, 1);
+  const inMonth = new Date(yy, mm || 1, 0).getDate();
+  const cells: (number | null)[] = [...Array(first.getDay()).fill(null), ...Array.from({ length: inMonth }, (_, d) => d + 1)];
+  while (cells.length % 7) cells.push(null);
+  const title = first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const arrow = (dir: number, icon: 'chevron-back' | 'chevron-forward') => {
+    const to = months[mi + dir];
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={dir < 0 ? 'Earlier month with photos' : 'Later month with photos'}
+        disabled={!to}
+        onPress={() => to && setMonth(to)}
+        hitSlop={8}
+        style={[st.zoomBtn, { opacity: to ? 1 : 0.3 }]}
+      >
+        <Ionicons name={icon} size={20} color={C.text} />
+      </Pressable>
+    );
+  };
+  return (
+    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+      <Pressable accessibilityLabel="Close" onPress={onClose} style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
+        <Pressable onPress={() => {}} style={{ width: '100%', maxWidth: 420, backgroundColor: C.bg, borderRadius: 22, padding: 16, gap: 12 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Text style={{ color: C.text, fontSize: 18, fontWeight: '800', flex: 1 }}>Jump to a date</Text>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={10}>
+              <Ionicons name="close" size={24} color={C.sub} />
+            </Pressable>
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            {arrow(-1, 'chevron-back')}
+            <Text style={{ color: C.text, fontSize: 16, fontWeight: '700', flex: 1, textAlign: 'center' }}>{title}</Text>
+            {arrow(1, 'chevron-forward')}
+          </View>
+          <View style={{ flexDirection: 'row' }}>
+            {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, k) => (
+              <Text key={k} style={{ flex: 1, textAlign: 'center', color: C.faint, fontSize: 12, fontWeight: '700' }}>
+                {d}
+              </Text>
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+            {cells.map((d, k) => {
+              const key = d ? `${month}-${String(d).padStart(2, '0')}` : '';
+              const info = d ? days.get(key) : undefined;
+              const isHere = key === here;
+              return (
+                <View key={k} style={{ width: `${100 / 7}%`, aspectRatio: 1, padding: 3 }}>
+                  {d ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={info ? `${title.split(' ')[0]} ${d}: ${info.count} photo${info.count === 1 ? '' : 's'}${info.cropped ? `, has ${size.name} crops` : ''}` : `${d}: no photos`}
+                      disabled={!info}
+                      onPress={() => info && onPick(info.first)}
+                      style={({ pressed }) => ({
+                        flex: 1,
+                        borderRadius: 12,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 3,
+                        backgroundColor: info ? (pressed ? C.line : C.card) : 'transparent',
+                        borderWidth: isHere ? 2 : 0,
+                        borderColor: ACCENT,
+                      })}
+                    >
+                      <Text style={{ color: info ? C.text : C.faint, fontSize: 15, fontWeight: info ? '700' : '400' }}>{d}</Text>
+                      <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: info?.cropped ? ACCENT : 'transparent' }} />
+                    </Pressable>
+                  ) : null}
+                </View>
+              );
+            })}
+          </View>
+          <Text style={{ color: C.sub, fontSize: 12, textAlign: 'center' }}>Tap a day to jump to its first photo. A teal dot means that day has {size.name} crops.</Text>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
